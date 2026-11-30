@@ -2,6 +2,7 @@ import { createHealthPayload, type IStorageDriver } from '@mcphub/core';
 import { Hono } from 'hono';
 import type { GatewayConfig } from './config.js';
 import { registerMcpChallengeMiddleware } from './oauth/challenge.js';
+import { createCimdValidator, type CimdFetchFn, type ICimdValidator } from './oauth/cimd.js';
 import { registerDiscoveryRoutes } from './oauth/discovery.js';
 
 /** Optional dependencies injected into the isomorphic Hono gateway application. */
@@ -10,6 +11,8 @@ export interface GatewayAppOptions {
   readonly storage?: IStorageDriver;
   readonly appBaseUrl?: string;
   readonly scopesSupported?: readonly string[];
+  readonly cimdValidator?: ICimdValidator;
+  readonly cimdFetch?: CimdFetchFn;
 }
 
 /** Creates the isomorphic Hono gateway application. */
@@ -18,6 +21,14 @@ export function createApp(options?: GatewayAppOptions): Hono {
   const appBaseUrl = options?.appBaseUrl ?? options?.config?.appBaseUrl;
   const scopeOptions =
     options?.scopesSupported !== undefined ? { scopesSupported: options.scopesSupported } : {};
+
+  const cimdValidator =
+    options?.cimdValidator ??
+    createCimdValidator({
+      ...(options?.storage !== undefined ? { storage: options.storage } : {}),
+      ...(options?.cimdFetch !== undefined ? { fetchFn: options.cimdFetch } : {}),
+    });
+  void cimdValidator;
 
   app.get('/health', (c) => c.json(createHealthPayload()));
 
@@ -72,3 +83,30 @@ export type {
   ProtectedResourceMetadata,
   ProtectedResourceMetadataOptions,
 } from './oauth/discovery.js';
+
+export {
+  CIMD_CACHE_TTL_MS,
+  CIMD_FETCH_TIMEOUT_MS,
+  CIMD_MAX_CLIENT_NAME_LENGTH,
+  CIMD_MAX_PAYLOAD_BYTES,
+  CIMD_MAX_REDIRECTS,
+  CIMD_MAX_REDIRECT_URIS,
+  CIMD_MAX_URL_LENGTH,
+  CIMD_USER_AGENT,
+  CimdValidationError,
+  DEFAULT_CIMD_MAX_CACHE_ENTRIES,
+  createCimdValidator,
+  isCimdClientId,
+  parseCimdClientIdUrl,
+  validateCimdMetadata,
+} from './oauth/cimd.js';
+export type {
+  CimdErrorCode,
+  CimdFetchFn,
+  CimdValidatorOptions,
+  ICimdValidator,
+  ResolveCimdClientOptions,
+  ResolvedCimdClient,
+} from './oauth/cimd.js';
+
+export { assertPublicHttpsUrl, isBlockedHostname, isPublicUnicastIp } from './oauth/ssrf.js';
