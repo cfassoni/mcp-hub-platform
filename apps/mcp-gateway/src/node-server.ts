@@ -11,6 +11,8 @@ import {
   type GatewayEnvInput,
 } from './config.js';
 import { createApp, type GatewayAppOptions } from './index.js';
+import { createNodeSsrfFetch } from './node-ssrf-fetch.js';
+import type { CimdFetchFn } from './oauth/cimd.js';
 
 /** Minimal signal event emitter interface compatible with `node:process`. */
 export interface SignalTarget {
@@ -22,6 +24,7 @@ export interface SignalTarget {
 export interface NodeGatewayServerOptions {
   readonly env?: GatewayEnvInput;
   readonly createGatewayApp?: (options: GatewayAppOptions) => Hono;
+  readonly cimdFetch?: CimdFetchFn;
 }
 
 /** Running Node.js 26 gateway HTTP server and SQLite driver lifecycle handle. */
@@ -117,7 +120,8 @@ export async function createNodeGatewayServer(
 
   try {
     await storage.migrate();
-    const app = (options?.createGatewayApp ?? createApp)({ config, storage });
+    const cimdFetch = options?.cimdFetch ?? createNodeSsrfFetch();
+    const app = (options?.createGatewayApp ?? createApp)({ config, storage, cimdFetch });
 
     const server = createServer((req, res) => {
       void (async () => {
