@@ -5,6 +5,11 @@ import { registerMcpChallengeMiddleware } from './oauth/challenge.js';
 import { createCimdValidator, type CimdFetchFn, type ICimdValidator } from './oauth/cimd.js';
 import { registerDcrRoutes, type DcrRoutesOptions } from './oauth/dcr.js';
 import { registerDiscoveryRoutes } from './oauth/discovery.js';
+import {
+  registerOAuthHandshakeRoutes,
+  type OAuthAuthorizeHandler,
+  type OAuthHandshakeRoutesOptions,
+} from './oauth/handshake.js';
 
 /** Optional dependencies injected into the isomorphic Hono gateway application. */
 export interface GatewayAppOptions {
@@ -15,6 +20,17 @@ export interface GatewayAppOptions {
   readonly cimdValidator?: ICimdValidator;
   readonly cimdFetch?: CimdFetchFn;
   readonly dcrOptions?: Omit<DcrRoutesOptions, 'storage'>;
+  readonly defaultPluginSlug?: string;
+  readonly authorizeHandler?: OAuthAuthorizeHandler;
+  readonly handshakeOptions?: Omit<
+    OAuthHandshakeRoutesOptions,
+    | 'appBaseUrl'
+    | 'storage'
+    | 'cimdValidator'
+    | 'scopesSupported'
+    | 'defaultPluginSlug'
+    | 'authorizeHandler'
+  >;
 }
 
 /** Creates the isomorphic Hono gateway application. */
@@ -30,7 +46,6 @@ export function createApp(options?: GatewayAppOptions): Hono {
       ...(options?.storage !== undefined ? { storage: options.storage } : {}),
       ...(options?.cimdFetch !== undefined ? { fetchFn: options.cimdFetch } : {}),
     });
-  void cimdValidator;
 
   app.get('/health', (c) => c.json(createHealthPayload()));
 
@@ -42,6 +57,16 @@ export function createApp(options?: GatewayAppOptions): Hono {
   registerDcrRoutes(app, {
     storage: options?.storage,
     ...options?.dcrOptions,
+  });
+
+  registerOAuthHandshakeRoutes(app, {
+    appBaseUrl,
+    storage: options?.storage,
+    cimdValidator,
+    ...scopeOptions,
+    defaultPluginSlug: options?.defaultPluginSlug,
+    authorizeHandler: options?.authorizeHandler,
+    ...options?.handshakeOptions,
   });
 
   registerMcpChallengeMiddleware(app, {
@@ -143,3 +168,49 @@ export {
   resolveStaticClient,
 } from './oauth/static-clients.js';
 export type { StaticClientErrorCode, StaticOAuthClient } from './oauth/static-clients.js';
+
+export {
+  DEFAULT_OPAQUE_TOKEN_BYTES,
+  PKCE_CODE_CHALLENGE_S256_LENGTH,
+  PKCE_CODE_CHALLENGE_S256_REGEX,
+  PKCE_CODE_VERIFIER_MAX_LENGTH,
+  PKCE_CODE_VERIFIER_MIN_LENGTH,
+  PKCE_CODE_VERIFIER_REGEX,
+  computeCodeChallengeS256,
+  generateOpaqueToken,
+  hashOpaqueToken,
+  isValidCodeChallengeS256,
+  isValidCodeVerifier,
+  verifyCodeChallengeS256,
+} from './oauth/pkce.js';
+
+export { ClientResolutionError, resolveOAuthClient } from './oauth/client-resolver.js';
+export type {
+  ClientResolutionErrorCode,
+  ResolveOAuthClientOptions,
+  ResolvedOAuthClient,
+} from './oauth/client-resolver.js';
+
+export {
+  ACCESS_TOKEN_TTL_SECONDS,
+  AUTH_CODE_TTL_SECONDS,
+  AUTHORIZE_MAX_SCOPE_LENGTH,
+  AUTHORIZE_MAX_STATE_LENGTH,
+  OAuthResourceError,
+  TOKEN_MAX_PAYLOAD_BYTES,
+  buildAuthorizeErrorRedirect,
+  issueAuthorizationCode,
+  registerOAuthHandshakeRoutes,
+  resolveResourcePluginSlug,
+} from './oauth/handshake.js';
+export type {
+  IssueAuthorizationCodeInput,
+  OAuthAuthorizeErrorCode,
+  OAuthAuthorizeHandler,
+  OAuthAuthorizeHandlerContext,
+  OAuthHandshakeRoutesOptions,
+  OAuthResourceErrorCode,
+  OAuthTokenErrorCode,
+  ResolvedResourceTarget,
+  ValidatedAuthorizeRequest,
+} from './oauth/handshake.js';
