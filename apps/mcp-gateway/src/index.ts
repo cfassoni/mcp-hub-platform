@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import type { GatewayConfig } from './config.js';
 import { registerMcpChallengeMiddleware } from './oauth/challenge.js';
 import { createCimdValidator, type CimdFetchFn, type ICimdValidator } from './oauth/cimd.js';
+import { registerDcrRoutes, type DcrRoutesOptions } from './oauth/dcr.js';
 import { registerDiscoveryRoutes } from './oauth/discovery.js';
 
 /** Optional dependencies injected into the isomorphic Hono gateway application. */
@@ -13,6 +14,7 @@ export interface GatewayAppOptions {
   readonly scopesSupported?: readonly string[];
   readonly cimdValidator?: ICimdValidator;
   readonly cimdFetch?: CimdFetchFn;
+  readonly dcrOptions?: Omit<DcrRoutesOptions, 'storage'>;
 }
 
 /** Creates the isomorphic Hono gateway application. */
@@ -35,6 +37,11 @@ export function createApp(options?: GatewayAppOptions): Hono {
   registerDiscoveryRoutes(app, {
     appBaseUrl,
     ...scopeOptions,
+  });
+
+  registerDcrRoutes(app, {
+    storage: options?.storage,
+    ...options?.dcrOptions,
   });
 
   registerMcpChallengeMiddleware(app, {
@@ -110,3 +117,15 @@ export type {
 } from './oauth/cimd.js';
 
 export { assertPublicHttpsUrl, isBlockedHostname, isPublicUnicastIp } from './oauth/ssrf.js';
+
+export {
+  DCR_MAX_CLIENT_NAME_LENGTH,
+  DCR_MAX_PAYLOAD_BYTES,
+  DCR_MAX_REDIRECT_URIS,
+  DCR_MAX_SCOPE_LENGTH,
+  DCR_MAX_URL_LENGTH,
+  DcrValidationError,
+  registerDcrRoutes,
+  validateDcrRegistrationRequest,
+} from './oauth/dcr.js';
+export type { DcrErrorCode, DcrRoutesOptions, ValidatedDcrRegistration } from './oauth/dcr.js';
