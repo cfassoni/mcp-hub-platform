@@ -129,3 +129,17 @@ export {
   validateDcrRegistrationRequest,
 } from './oauth/dcr.js';
 export type { DcrErrorCode, DcrRoutesOptions, ValidatedDcrRegistration } from './oauth/dcr.js';
+
+export {
+  CHATGPT_ALLOWED_CALLBACK_ORIGINS,
+  CHATGPT_ALLOWED_CALLBACK_PATH_PREFIX,
+  CHATGPT_CLIENT_NAME,
+  CHATGPT_STATIC_CLIENT_ID,
+  STATIC_REDIRECT_URI_MAX_LENGTH,
+  StaticClientValidationError,
+  assertAllowedStaticRedirectUri,
+  isAllowedStaticRedirectUri,
+  isStaticClientId,
+  resolveStaticClient,
+} from './oauth/static-clients.js';
+export type { StaticClientErrorCode, StaticOAuthClient } from './oauth/static-clients.js';
