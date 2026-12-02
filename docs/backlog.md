@@ -85,7 +85,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | **TSK-02.5** (#28) | Static Pre-Configured Clients (ChatGPT) | Trivial | done | TSK-02.1 | Validates static `client_id="chatgpt"` strictly against official OpenAI callback origins (`https://chat.openai.com/aip/...`, `https://chatgpt.com/aip/...`) in `apps/mcp-gateway/src/oauth/static-clients.ts`; 100% coverage. |
 | **TSK-02.6** (#30) | OAuth 2.1 Handshake with PKCE S256 & Token Exchange | Complex | done | TSK-02.3, TSK-02.4, TSK-02.5 | Standalone spec at `docs/architecture/oauth21-pkce-handshake.md`; `/oauth/authorize` and `/oauth/token` enforcing PKCE `S256`, Triad resolution, RFC 8707 `resource` binding, hashed token storage, and scoped issuance in `apps/mcp-gateway/src/oauth/{pkce,client-resolver,handshake}.ts`; 100% coverage. |
 | **TSK-02.7** (#32) | SSO Session Management (`mcphub_session` Cookie & 1-Click Consent) | Complex | done | TSK-02.6 | Standalone spec at `docs/architecture/sso-session-consent.md`; host-only `HttpOnly`, `Secure`, `SameSite=Lax` 30–60d `mcphub_session` cookie, CSRF-protected 1-click consent, upstream login with AES-256-GCM vault sealing, and account switch flow in `apps/mcp-gateway/src/oauth/{sso-session,consent-ui,consent-routes}.ts`; 100% coverage. |
-| **TSK-02.8** | Token Auto-Rotation & Hygiene | Standard | todo | TSK-02.6 | Revokes previous tokens for the same `(user_id, client_id)` pair upon new issuance. |
+| **TSK-02.8** (#34) | Token Auto-Rotation & Hygiene | Standard | done | TSK-02.6 | Verified and hardened atomic prior-token revocation across `(user_id, client_id)` pairs on `POST /oauth/token` and `IStorageDriver` in `apps/mcp-gateway/test/token-rotation.test.ts`; 100% coverage. |
 
 ### Micro-Spec: `TSK-02.1` (#17) — Discovery Metadata Endpoints (RFC 8414 & RFC 9728)
 
@@ -127,6 +127,21 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
    - Fails closed with `503` (`{ error: 'server_misconfigured', error_description: 'Storage driver is not configured' }`, `Cache-Control: no-store`) when `storage` is unconfigured; rejects oversized payloads with `413` (`invalid_client_metadata`); rejects invalid `redirect_uris` with `400` (`invalid_redirect_uri`), malformed JSON/Content-Type/unsupported metadata with `400` (`invalid_client_metadata`), and `client_id` collisions or storage failures with `500` (`server_error`, no internal detail leakage); zero `node:*`, zero `process.env`, zero `Buffer` in `apps/mcp-gateway/src/oauth/dcr.ts`.
 4. **Verification Criteria:**
    - Pre-implementation red test (`apps/mcp-gateway/test/dcr.test.ts`) fails reproducibly; post-implementation `npm run build`, `npm run gate` (100% V8 coverage, zero `/* v8 ignore */`), and `npm audit --audit-level=high` exit `0`.
+
+### Micro-Spec: `TSK-02.8` (#34) — Token Auto-Rotation & Hygiene
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* End-to-end verification and hardening of OAuth 2.1 access token auto-rotation and token hygiene across `POST /oauth/token` (`apps/mcp-gateway/src/oauth/handshake.ts`) and `IStorageDriver` (`packages/storage-sqlite/src/sqlite-storage-driver.ts`) in `apps/mcp-gateway/test/token-rotation.test.ts`.
+   - *Non-Scope:* OAuth 2.0 refresh tokens, MCP Bearer auth middleware (`TSK-03.3`), 60-day inactivity user purge (`TSK-06.1`), and Cloudflare D1 driver (`TSK-01.5`, deferred).
+2. **Input/Output Contract:**
+   - Every `POST /oauth/token` exchange delegates atomically to `IStorageDriver.issueAccessToken(input)`, returning `{ access_token, token_type: 'Bearer', expires_in, scope? }` with `Cache-Control: no-store` and `Pragma: no-cache`, storing only SHA-256 `token_hash` (never plaintext).
+   - `IStorageDriver.revokeClientTokens(userId, clientId, revokedAtIso)` revokes all active (`revoked_at IS NULL`) tokens for `(userId, clientId)` and returns the count of newly revoked tokens.
+3. **Invariants & Failure Modes:**
+   - Issuing a new access token for `(userId, clientId)` (including across different `pluginSlug`s or at the same `createdAt` timestamp) atomically revokes all prior active tokens for that `(userId, clientId)` pair (`revoked_at = createdAt`) without altering already-revoked tokens' historical `revoked_at`.
+   - Rotation is strictly scoped to `(userId, clientId)`: tokens for other `clientId`s of the same user (Triad: `static`, `cimd`, `dcr`) and tokens for other `userId`s of the same client remain active.
+   - Storage failures during `issueAccessToken` roll back prior-token revocation atomically and return `500 server_error` without leaking internal details.
+4. **Verification Criteria:**
+   - Dedicated `apps/mcp-gateway/test/token-rotation.test.ts` covers same-pair rotation (same/different plugin, same-millisecond, 3-generation `revoked_at` preservation), cross-client/cross-user isolation, atomic rollback on failure, and `revokeClientTokens` hygiene; `npm run build`, `npm run gate` (100% V8 statement coverage), and `npm audit --audit-level=high` exit `0`.
 
 ---
 
