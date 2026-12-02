@@ -28,3 +28,9 @@ export type { FiaInvestResourceUri } from './resources.js';
 
 export { FIAINVEST_TOOL_NAMES, createFiaInvestTools } from './tools.js';
 export type { FiaInvestToolName } from './tools.js';
+
+export { FIAINVEST_PROMPT_NAMES, createFiaInvestPrompts } from './prompts.js';
+export type { FiaInvestPromptName } from './prompts.js';
+
+export { FIAINVEST_PLUGIN_METADATA, createFiaInvestPlugin } from './plugin.js';
+export type { FiaInvestPluginOptions } from './plugin.js';
