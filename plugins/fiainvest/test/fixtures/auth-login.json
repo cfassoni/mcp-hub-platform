@@ -1,0 +1,29 @@
+{
+  "access": "synthetic-access-token-v1",
+  "refresh": "synthetic-refresh-token-v1",
+  "user": {
+    "id": "usr_synthetic_001",
+    "email": "investor@example.com",
+    "first_name": "Investor",
+    "last_name": "Demo",
+    "is_active": true,
+    "password_recently_reset": false,
+    "is_staff": false,
+    "fcm_registration_token": null,
+    "accounts": [
+      {
+        "id": 1001,
+        "account_number": "000000-0"
+      }
+    ],
+    "user_plan": "pro",
+    "user_permissions": [],
+    "phone_number": null,
+    "original_email": "investor@example.com",
+    "validation_code": null,
+    "telegram_chat_id": null,
+    "email_notifications_enabled": true,
+    "plan_renewed_at": "2026-01-01T00:00:00Z",
+    "plan_expiration_date": "2027-01-01T00:00:00Z"
+  }
+}

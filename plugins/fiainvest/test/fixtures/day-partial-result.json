@@ -1,0 +1,22 @@
+{
+  "current_date": "2026-12-01",
+  "last_business_date": "2026-11-30",
+  "pnl_result": 1250.45,
+  "wallet_results": [],
+  "reference_ticker_variations": [
+    {
+      "ticker": "IBOV",
+      "variation": 0.42,
+      "last_close_price": 125400.0,
+      "current_price": 125926.68
+    },
+    {
+      "ticker": "BOVA11",
+      "variation": 0.39,
+      "last_close_price": 122.5,
+      "current_price": 122.98
+    }
+  ],
+  "average_oscilation": 0.55,
+  "account_previous_day_total": 150000.0
+}
