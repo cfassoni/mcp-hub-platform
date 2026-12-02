@@ -8,6 +8,11 @@ import {
   type McpPluginDispatchHandler,
   type PluginRegistry,
 } from './mcp/slug-router.js';
+import {
+  createStreamableHttpHandler,
+  type ResolveExecutionContextFn,
+  type StreamableHttpOptions,
+} from './mcp/streamable-http.js';
 import { registerMcpChallengeMiddleware } from './oauth/challenge.js';
 import { createCimdValidator, type CimdFetchFn, type ICimdValidator } from './oauth/cimd.js';
 import {
@@ -51,6 +56,8 @@ export interface GatewayAppOptions {
   readonly resolvePluginAuth?: (pluginSlug: string) => PluginAuthDescriptor | undefined;
   readonly plugins?: readonly IMcpPlugin[] | PluginRegistry;
   readonly mcpDispatch?: McpPluginDispatchHandler;
+  readonly streamableHttp?: boolean | StreamableHttpOptions;
+  readonly resolveExecutionContext?: ResolveExecutionContextFn;
   readonly ssoOptions?: Omit<
     SsoConsentRoutesOptions,
     | 'appBaseUrl'
@@ -144,9 +151,21 @@ export function createApp(options?: GatewayAppOptions): Hono {
         : createPluginRegistry(options.plugins)
       : createPluginRegistry();
 
+  const dispatch =
+    options?.mcpDispatch ??
+    ((options?.streamableHttp !== undefined && options.streamableHttp !== false) ||
+    options?.resolveExecutionContext !== undefined
+      ? createStreamableHttpHandler({
+          ...(typeof options.streamableHttp === 'object' ? options.streamableHttp : {}),
+          ...(options.resolveExecutionContext !== undefined
+            ? { resolveExecutionContext: options.resolveExecutionContext }
+            : {}),
+        })
+      : undefined);
+
   registerMcpSlugRouter(app, {
     registry,
-    dispatch: options?.mcpDispatch,
+    dispatch,
   });
 
   return app;
@@ -348,3 +367,25 @@ export type {
   McpSlugRouterOptions,
   PluginRegistry,
 } from './mcp/slug-router.js';
+
+export {
+  DEFAULT_MCP_MAX_SESSIONS,
+  DEFAULT_MCP_PROTOCOL_VERSION,
+  DEFAULT_MCP_SESSION_TTL_MS,
+  MCP_MAX_BODY_BYTES,
+  MCP_PROTOCOL_VERSION_HEADER,
+  MCP_SESSION_ID_HEADER,
+  SUPPORTED_MCP_PROTOCOL_VERSIONS,
+  createMcpSessionStore,
+  createStreamableHttpHandler,
+} from './mcp/streamable-http.js';
+export type {
+  McpProtocolVersion,
+  McpServerIcon,
+  McpServerMetadataOverride,
+  McpSessionRecord,
+  McpSessionStore,
+  McpSessionStoreOptions,
+  ResolveExecutionContextFn,
+  StreamableHttpOptions,
+} from './mcp/streamable-http.js';
