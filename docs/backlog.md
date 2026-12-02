@@ -181,7 +181,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | **TSK-04.2** (#46) | Dynamic Wallet & Option Expiration Discovery | Standard | done | TSK-04.1 | Resolves friendly wallet names via `simplified_list` and nearest option expiration via `option_expiration_dates` with TTL cache and fail-closed `UpstreamClientError` in `plugins/fiainvest/src/discovery.ts`; 100% coverage. |
 | **TSK-04.3** (#48) | 8 Passive Context Resources (`fiainvest://*`) | Standard | done | TSK-04.1 | Exposes all 8 `fiainvest://*` passive MCP resources with `pt-BR` metadata and `application/json` pass-through fidelity in `plugins/fiainvest/src/resources.ts`; 100% coverage. |
 | **TSK-04.4** (#50) | 13 Operational & Analytical Tools (`pt-BR`) | Complex | done | TSK-04.2 | Standalone spec at `docs/architecture/fiainvest-tools.md`; implements all 13 FIA Invest tools in `plugins/fiainvest/src/tools.ts` validated against 19 offline DRF fixtures with 100% statement coverage. |
-| **TSK-04.5** | 2 Guided Prompts (`rotina-diaria-fia`, `analise-cenario-vencimento`) | Standard | todo | TSK-04.4 | Exposes both guided workflows orchestrating the corresponding tools. |
+| **TSK-04.5** (#52) | 2 Guided Prompts (`rotina-diaria-fia`, `analise-cenario-vencimento`) | Standard | done | TSK-04.4 | Exposes both `pt-BR` guided workflows (`plugins/fiainvest/src/prompts.ts`) and assembles the complete `IMcpPlugin` factory (`createFiaInvestPlugin` in `plugins/fiainvest/src/plugin.ts`); 100% coverage. |
 
 ### Micro-Spec: `TSK-04.1` (#44) — Resilient `FiaInvestClient` & Real JSON Fixtures
 
@@ -239,6 +239,20 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
    - Upstream failures propagate as sanitized `UpstreamClientError`; calling `read(wrongUri)` throws `UpstreamClientError(404)`.
 4. **Verification Criteria:**
    - Pre-implementation red test (`plugins/fiainvest/test/resources.test.ts`) fails reproducibly; post-implementation `npm run build`, `npm run gate` (100% V8 coverage on `plugins/fiainvest/src/**`), and `npm audit --audit-level=high` exit `0`.
+
+### Micro-Spec: `TSK-04.5` (#52) — 2 Guided Prompts & `IMcpPlugin` Assembly
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* Pure Web-Standards `createFiaInvestPrompts()` (`plugins/fiainvest/src/prompts.ts`) exposing `rotina-diaria-fia` and `analise-cenario-vencimento` in `pt-BR`, plus complete `IMcpPlugin` factory `createFiaInvestPlugin(options?)` (`plugins/fiainvest/src/plugin.ts`) and barrel exports (`plugins/fiainvest/src/index.ts`).
+   - *Non-Scope:* Gateway plugin registration (`apps/mcp-gateway`) and web portal onboarding UI (`Epic 05`).
+2. **Input/Output Contract:**
+   - `FIAINVEST_PROMPT_NAMES = ['rotina-diaria-fia', 'analise-cenario-vencimento'] as const` and `createFiaInvestPrompts()` returning `PromptDefinition[]` with `pt-BR` metadata, optional arguments (`nome_carteira` for `rotina-diaria-fia`; `base_ticker`, `expiration_date` for `analise-cenario-vencimento`), and `get(args)` returning `PromptResult` orchestrating the corresponding `TSK-04.4` tools.
+   - `createFiaInvestPlugin(options?)` returns an `IMcpPlugin` (`slug: 'fiainvest'`, `locale: 'pt-BR'`, `category: 'investments'`) implementing `getAuthRequirements()` (`authType: 'credentials'`, `loginPrompt`, `validateUpstream` via `POST /api/auth/login/`, `refreshUpstream` via `POST /api/auth/token/refresh/`), `registerResources`, `registerTools`, and `registerPrompts` wired to `ctx.credentials` and `ctx.updateCredentials`.
+3. **Invariants & Failure Modes:**
+   - Zero `node:*`, zero `process.env`, zero `Buffer`, zero `/* v8 ignore */` in `plugins/fiainvest/src/{prompts,plugin}.ts`.
+   - `validateUpstream` / `refreshUpstream` return `{ valid: false, error }` sanitized via `sanitizeUpstreamText` on invalid input or upstream failure; `registerResources` / `registerTools` fail closed with `UpstreamClientError(401)` if `ctx.credentials` lacks valid `access` and `refresh` strings.
+4. **Verification Criteria:**
+   - Pre-implementation red test (`plugins/fiainvest/test/prompts-plugin.test.ts`) fails reproducibly; post-implementation `npm run build`, `npm run gate` (100% V8 coverage on `plugins/fiainvest/src/**`), and `npm audit --audit-level=high` exit `0`.
 
 ---
 
