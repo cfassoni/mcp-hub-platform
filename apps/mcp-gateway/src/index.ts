@@ -1,6 +1,13 @@
-import { createHealthPayload, type IStorageDriver } from '@mcphub/core';
+import { createHealthPayload, type IMcpPlugin, type IStorageDriver } from '@mcphub/core';
 import { Hono } from 'hono';
 import type { GatewayConfig } from './config.js';
+import {
+  createPluginRegistry,
+  isPluginRegistry,
+  registerMcpSlugRouter,
+  type McpPluginDispatchHandler,
+  type PluginRegistry,
+} from './mcp/slug-router.js';
 import { registerMcpChallengeMiddleware } from './oauth/challenge.js';
 import { createCimdValidator, type CimdFetchFn, type ICimdValidator } from './oauth/cimd.js';
 import {
@@ -42,6 +49,8 @@ export interface GatewayAppOptions {
   readonly sessionTtlDays?: number;
   readonly loginVerifier?: UpstreamLoginVerifier;
   readonly resolvePluginAuth?: (pluginSlug: string) => PluginAuthDescriptor | undefined;
+  readonly plugins?: readonly IMcpPlugin[] | PluginRegistry;
+  readonly mcpDispatch?: McpPluginDispatchHandler;
   readonly ssoOptions?: Omit<
     SsoConsentRoutesOptions,
     | 'appBaseUrl'
@@ -126,6 +135,18 @@ export function createApp(options?: GatewayAppOptions): Hono {
   registerMcpChallengeMiddleware(app, {
     appBaseUrl,
     ...scopeOptions,
+  });
+
+  const registry =
+    options?.plugins !== undefined
+      ? isPluginRegistry(options.plugins)
+        ? options.plugins
+        : createPluginRegistry(options.plugins)
+      : createPluginRegistry();
+
+  registerMcpSlugRouter(app, {
+    registry,
+    dispatch: options?.mcpDispatch,
   });
 
   return app;
@@ -315,3 +336,15 @@ export type {
   SsoConsentRoutesOptions,
   UpstreamLoginVerifier,
 } from './oauth/consent-routes.js';
+
+export {
+  createPluginRegistry,
+  isPluginRegistry,
+  registerMcpSlugRouter,
+} from './mcp/slug-router.js';
+export type {
+  McpPluginDispatchContext,
+  McpPluginDispatchHandler,
+  McpSlugRouterOptions,
+  PluginRegistry,
+} from './mcp/slug-router.js';
