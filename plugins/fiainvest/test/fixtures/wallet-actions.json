@@ -1,0 +1,21 @@
+[
+  {
+    "id": "act-001",
+    "wallet": "201a2745-be0d-4c73-9a86-6c1468aa2a80",
+    "action_type": "sell_covered_call",
+    "ticker": "PETR4",
+    "option_ticker": "PETRL380",
+    "quantity": 500,
+    "status": "pending",
+    "priority": "high"
+  },
+  {
+    "id": "act-002",
+    "wallet": "201a2745-be0d-4c73-9a86-6c1468aa2a80",
+    "action_type": "rebalance_buy",
+    "ticker": "VALE3",
+    "quantity": 100,
+    "status": "pending",
+    "priority": "medium"
+  }
+]

@@ -25,3 +25,6 @@ export type {
 
 export { FIAINVEST_RESOURCE_URIS, createFiaInvestResources } from './resources.js';
 export type { FiaInvestResourceUri } from './resources.js';
+
+export { FIAINVEST_TOOL_NAMES, createFiaInvestTools } from './tools.js';
+export type { FiaInvestToolName } from './tools.js';

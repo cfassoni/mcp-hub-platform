@@ -1,0 +1,8 @@
+{
+  "months": 6,
+  "total_income": 5420.1,
+  "series": [
+    { "label": "2026-07", "income": 890.0 },
+    { "label": "2026-08", "income": 950.1 }
+  ]
+}

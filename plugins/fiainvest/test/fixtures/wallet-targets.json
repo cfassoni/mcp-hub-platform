@@ -1,0 +1,7 @@
+{
+  "account_id": "1001",
+  "targets": [
+    { "category": "stocks", "target_pct": 75.0 },
+    { "category": "cash", "target_pct": 25.0 }
+  ]
+}

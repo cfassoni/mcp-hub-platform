@@ -1,0 +1,17 @@
+{
+  "base_ticker": "PETR4",
+  "expiration_date": "2026-12-18",
+  "net_premium": 1250.0,
+  "max_profit": 3750.0,
+  "max_loss": -1500.0,
+  "greeks": {
+    "delta": 0.22,
+    "gamma": 0.03,
+    "theta": -14.5,
+    "vega": 8.1
+  },
+  "payoff_curve": [
+    { "spot": 35.0, "pnl": -1500.0 },
+    { "spot": 40.0, "pnl": 3750.0 }
+  ]
+}

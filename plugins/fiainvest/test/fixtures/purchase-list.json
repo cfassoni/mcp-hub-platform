@@ -1,0 +1,16 @@
+[
+  {
+    "rank": 1,
+    "ticker": "BBAS3",
+    "suggested_allocation_pct": 40.0,
+    "suggested_amount": 4000.0,
+    "sharpe_score": 1.85
+  },
+  {
+    "rank": 2,
+    "ticker": "ITUB4",
+    "suggested_allocation_pct": 60.0,
+    "suggested_amount": 6000.0,
+    "sharpe_score": 1.62
+  }
+]
