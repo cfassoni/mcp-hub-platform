@@ -1,0 +1,20 @@
+{
+  "count": 1,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": 501,
+      "created": "2026-12-01T09:30:00Z",
+      "updated": "2026-12-01T09:30:00Z",
+      "user": "usr_synthetic_001",
+      "message": "PETR4 atingiu percentil 85% para venda de CALL.",
+      "title": "Alerta de Percentil",
+      "read": false,
+      "action_item_code": "SELL_CALL",
+      "key": "percentile_alert_petr4",
+      "action_item_refresh_date": "2026-12-01",
+      "is_html_template": false
+    }
+  ]
+}

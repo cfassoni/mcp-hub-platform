@@ -22,3 +22,6 @@ export type {
   SimplifiedWallet,
   WalletDiscoveryOptions,
 } from './discovery.js';
+
+export { FIAINVEST_RESOURCE_URIS, createFiaInvestResources } from './resources.js';
+export type { FiaInvestResourceUri } from './resources.js';
