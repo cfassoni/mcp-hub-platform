@@ -97,7 +97,7 @@ Classified once at intake; determines applicable gates. Default to **Standard** 
 | **2. Test** | QA | Isolated subagent (`EnableWriteTools: true`) | Spec OK | Failing tests in workspace test suites (using real fixtures where applicable). | Reproducible red test proving missing/broken behavior against frozen spec. |
 | **3. Code** | Coder | Subagent or `swarm` (`workspace: "share"`) | Red test | Surgical implementation in `apps/`, `packages/`, or `plugins/`. | Clean build & `npm run gate` pass (lint, format, typecheck, coverage policy per §1). |
 | **4. Audit** | Reviewer | Read-only subagent (`EnableWriteTools: false`) | Green build | Read-only diff audit against spec, `docs/rules/core-invariants.md`, and `/* v8 ignore */` justification + PR draft. | Zero overengineering; zero upstream contract violations; spec compliance. |
-| **5. Ship** | Security | Subagent (audit + ship) | Audit OK | Security scans + `docs/log.md` + `docs/backlog.md` + commit, push, PR (`--body-file`) + session handoff. | **Human PR merge** (ALL tiers, §2 Hard Stop). |
+| **5. Ship** | Security | Subagent (audit + ship) | Audit OK | Security scans + `docs/log.md` + `docs/backlog.md` + commit, push, PR (`--body-file`). | **Human PR merge** (ALL tiers, §2 Hard Stop). |
 
 - **Security Scans Minimum Set:** (a) secrets, tokens, encryption keys, and PII scanning across git diff, commit messages, PR title, and PR body, (b) dependency/SCA check (`npm audit` or equivalent) on changed manifests, (c) SAST if configured in CI. State missing tools explicitly.
 - **Execution & Halts:** Halt points: Step 1 (**Human spec approval** — Complex tier only when introducing new public contracts, schema/auth/security boundaries, or undefined UX) and Step 5 (**Human PR merge** for ALL tiers).
@@ -107,11 +107,7 @@ Classified once at intake; determines applicable gates. Default to **Standard** 
 - **Explicit Project Scope:** This repository declares `workspace = "cfassoni"` and `project = "mcp-hub-platform"` in `.ai-memory.toml`. Static MCP clients (including Antigravity) MUST pass both explicitly on every project-scoped `ai-memory` tool call.
 - **Security Invariant:** Per `docs/rules/core-invariants.md`, upstream plugin credentials, passwords, JWTs, Bearer tokens, encryption master keys, or customer PII/secrets MUST NEVER be written to `ai-memory` pages, notes, or handoffs.
 - **Architectural ADRs:** Persist significant technical decisions via `memory_write_page` under `decisions/<slug>.md` (`pinned: true`, `# <Title>` H1 on line 1, status, context, decision, consequences) complementing `docs/architecture/decisions/adr-XXXX-slug.md`.
-- **Mandatory Session Handoff (Hook Exception):** Because automated harness hooks do not reliably capture rich end-of-session state, call `memory_handoff_begin` when wrapping up a session or completing a task:
-  - `summary`: Terse breakdown (2–3 sentences) of completed work.
-  - `files_touched`: Key modified files.
-  - `next_steps`: Actionable checklist for the next session.
-  - `shared`: Set `true` only if handing off to any operator on a shared server.
+- **Session Handoffs:** Rely on automated `ai-memory` lifecycle hooks for routine session-end handoffs; only call `memory_handoff_begin` when explicitly wrapping up a session (never after individual task completions or PR merges).
 - **Availability Fallback:** If `ai-memory` is unavailable in a session, proceed without blocking pipeline gates and note omission in the PR.
 
 <!-- ai-memory:start -->
