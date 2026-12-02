@@ -1,0 +1,770 @@
+import { sanitizeUpstreamText, type PluginExecutionContext, type ToolResult } from '@mcphub/core';
+import type { McpPluginDispatchContext, McpPluginDispatchHandler } from './slug-router.js';
+
+export const DEFAULT_MCP_PROTOCOL_VERSION = '2026-07-28' as const;
+
+export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
+  '2026-07-28',
+  '2025-11-25',
+  '2025-06-18',
+  '2025-03-26',
+] as const;
+
+export const MCP_PROTOCOL_VERSION_HEADER = 'mcp-protocol-version' as const;
+export const MCP_SESSION_ID_HEADER = 'mcp-session-id' as const;
+export const MCP_MAX_BODY_BYTES = 1_048_576;
+export const DEFAULT_MCP_SESSION_TTL_MS = 3_600_000;
+export const DEFAULT_MCP_MAX_SESSIONS = 10_000;
+
+export type McpProtocolVersion = (typeof SUPPORTED_MCP_PROTOCOL_VERSIONS)[number];
+
+/** Optional SEP-973 icon descriptor surfaced in `initialize.serverInfo.icons`. */
+export interface McpServerIcon {
+  readonly src: string;
+  readonly mimeType?: string;
+  readonly sizes?: readonly string[];
+}
+
+/** Optional SEP-973 metadata overrides keyed by plugin slug or global defaults. */
+export interface McpServerMetadataOverride {
+  readonly title?: string;
+  readonly description?: string;
+  readonly websiteUrl?: string;
+  readonly icons?: readonly McpServerIcon[];
+}
+
+/** Active MCP Streamable HTTP session bound to `(sessionId, pluginSlug, userId)`. */
+export interface McpSessionRecord {
+  readonly sessionId: string;
+  readonly pluginSlug: string;
+  readonly userId: string;
+  readonly protocolVersion: McpProtocolVersion;
+  readonly createdAtMs: number;
+  readonly lastAccessedAtMs: number;
+}
+
+/** Session store contract isolating Streamable HTTP sessions by tenant and slug. */
+export interface McpSessionStore {
+  create(input: {
+    readonly pluginSlug: string;
+    readonly userId: string;
+    readonly protocolVersion: McpProtocolVersion;
+  }): McpSessionRecord;
+  get(sessionId: string): McpSessionRecord | undefined;
+  touch(sessionId: string): McpSessionRecord | undefined;
+  delete(sessionId: string): boolean;
+  size(): number;
+  pruneExpired(): number;
+}
+
+/** Options for creating the default in-memory `McpSessionStore`. */
+export interface McpSessionStoreOptions {
+  readonly ttlMs?: number;
+  readonly maxSessions?: number;
+  readonly now?: () => number;
+  readonly generateSessionId?: () => string;
+}
+
+/** Seam injected by `TSK-03.3` to resolve authenticated, decrypted `PluginExecutionContext`. */
+export type ResolveExecutionContextFn = (
+  ctx: McpPluginDispatchContext,
+) => Promise<PluginExecutionContext> | PluginExecutionContext;
+
+/** Configuration options for `createStreamableHttpHandler`. */
+export interface StreamableHttpOptions {
+  readonly sessionStore?: McpSessionStore;
+  readonly resolveExecutionContext?: ResolveExecutionContextFn;
+  readonly allowedOrigins?: readonly string[];
+  readonly maxBodyBytes?: number;
+  readonly serverMetadata?: Readonly<Record<string, McpServerMetadataOverride>>;
+  readonly sseKeepaliveMs?: number;
+}
+
+type JsonRpcId = string | number | null;
+
+interface JsonRpcErrorObject {
+  readonly code: number;
+  readonly message: string;
+}
+
+interface JsonRpcResponseObject {
+  readonly jsonrpc: '2.0';
+  readonly id: JsonRpcId;
+  readonly result?: unknown;
+  readonly error?: JsonRpcErrorObject;
+}
+
+const textEncoder = new TextEncoder();
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isSupportedProtocolVersion(value: unknown): value is McpProtocolVersion {
+  return (
+    typeof value === 'string' &&
+    (SUPPORTED_MCP_PROTOCOL_VERSIONS as readonly string[]).includes(value)
+  );
+}
+
+function noStoreJson(
+  payload: unknown,
+  status: number,
+  extraHeaders?: Readonly<Record<string, string>>,
+): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      ...extraHeaders,
+    },
+  });
+}
+
+function errorJson(status: number, error: string, errorDescription: string): Response {
+  return noStoreJson({ error, error_description: errorDescription }, status);
+}
+
+function jsonRpcErrorResponse(id: JsonRpcId, code: number, message: string): JsonRpcResponseObject {
+  return {
+    jsonrpc: '2.0',
+    id,
+    error: { code, message },
+  };
+}
+
+function parseAcceptMediaTypes(headerValue: string): string[] {
+  return headerValue
+    .split(',')
+    .map((part) => part.split(';')[0]?.trim().toLowerCase() ?? '')
+    .filter((type) => type.length > 0);
+}
+
+function allowsAnyMediaType(accepted: readonly string[], targets: readonly string[]): boolean {
+  return targets.some((target) => accepted.includes(target));
+}
+
+function defaultExecutionContext(ctx: McpPluginDispatchContext): PluginExecutionContext {
+  return {
+    userId: 'anonymous',
+    pluginSlug: ctx.slug,
+    credentials: null,
+    updateCredentials: async () => {},
+    signal: ctx.request.signal,
+  };
+}
+
+/** Creates an in-memory `McpSessionStore` with TTL expiration and bounded capacity eviction. */
+export function createMcpSessionStore(options?: McpSessionStoreOptions): McpSessionStore {
+  const ttlMs = options?.ttlMs ?? DEFAULT_MCP_SESSION_TTL_MS;
+  const maxSessions = options?.maxSessions ?? DEFAULT_MCP_MAX_SESSIONS;
+  const now = options?.now ?? (() => Date.now());
+  const generateSessionId = options?.generateSessionId ?? (() => crypto.randomUUID());
+  const sessions = new Map<string, McpSessionRecord>();
+
+  const isExpired = (record: McpSessionRecord, nowMs: number): boolean =>
+    nowMs - record.lastAccessedAtMs > ttlMs;
+
+  const pruneExpired = (): number => {
+    const nowMs = now();
+    let pruned = 0;
+    for (const [sessionId, record] of sessions) {
+      if (isExpired(record, nowMs)) {
+        sessions.delete(sessionId);
+        pruned += 1;
+      }
+    }
+    return pruned;
+  };
+
+  const get = (sessionId: string): McpSessionRecord | undefined => {
+    const record = sessions.get(sessionId);
+    if (record === undefined) {
+      return undefined;
+    }
+    if (isExpired(record, now())) {
+      sessions.delete(sessionId);
+      return undefined;
+    }
+    return record;
+  };
+
+  return {
+    create(input) {
+      pruneExpired();
+      while (sessions.size >= maxSessions && maxSessions > 0) {
+        for (const oldestKey of sessions.keys()) {
+          sessions.delete(oldestKey);
+          break;
+        }
+      }
+      const nowMs = now();
+      const record: McpSessionRecord = {
+        sessionId: generateSessionId(),
+        pluginSlug: input.pluginSlug,
+        userId: input.userId,
+        protocolVersion: input.protocolVersion,
+        createdAtMs: nowMs,
+        lastAccessedAtMs: nowMs,
+      };
+      sessions.set(record.sessionId, record);
+      return record;
+    },
+    get,
+    touch(sessionId) {
+      const record = get(sessionId);
+      if (record === undefined) {
+        return undefined;
+      }
+      const updated: McpSessionRecord = {
+        ...record,
+        lastAccessedAtMs: now(),
+      };
+      sessions.set(sessionId, updated);
+      return updated;
+    },
+    delete(sessionId) {
+      return sessions.delete(sessionId);
+    },
+    size() {
+      return sessions.size;
+    },
+    pruneExpired,
+  };
+}
+
+function validateRequestHeaders(
+  request: Request,
+  allowedOrigins: readonly string[] | undefined,
+): Response | undefined {
+  if (allowedOrigins !== undefined && allowedOrigins.length > 0) {
+    const origin = request.headers.get('origin');
+    if (origin !== null && !allowedOrigins.includes(origin)) {
+      return errorJson(403, 'forbidden_origin', 'Origin not allowed');
+    }
+  }
+
+  const protocolHeader = request.headers.get(MCP_PROTOCOL_VERSION_HEADER);
+  if (protocolHeader !== null && !isSupportedProtocolVersion(protocolHeader)) {
+    return errorJson(400, 'unsupported_protocol_version', 'Unsupported MCP-Protocol-Version');
+  }
+
+  const acceptHeader = request.headers.get('accept');
+  if (request.method === 'POST' && acceptHeader !== null) {
+    const accepted = parseAcceptMediaTypes(acceptHeader);
+    if (
+      !allowsAnyMediaType(accepted, [
+        'application/json',
+        'text/event-stream',
+        'application/*',
+        'text/*',
+        '*/*',
+      ])
+    ) {
+      return errorJson(
+        406,
+        'not_acceptable',
+        'Accept header must allow application/json or text/event-stream',
+      );
+    }
+  }
+
+  if (request.method === 'GET') {
+    const accepted = acceptHeader !== null ? parseAcceptMediaTypes(acceptHeader) : [];
+    if (!allowsAnyMediaType(accepted, ['text/event-stream', 'text/*', '*/*'])) {
+      return errorJson(406, 'not_acceptable', 'Accept header must allow text/event-stream');
+    }
+  }
+
+  return undefined;
+}
+
+function requireValidSession(
+  request: Request,
+  sessionStore: McpSessionStore,
+  slug: string,
+  userId: string,
+): { readonly session: McpSessionRecord } | { readonly errorResponse: Response } {
+  const sessionId = request.headers.get(MCP_SESSION_ID_HEADER)?.trim();
+  if (!sessionId) {
+    return {
+      errorResponse: errorJson(400, 'missing_session_id', 'MCP-Session-Id header is required'),
+    };
+  }
+
+  const session = sessionStore.get(sessionId);
+  if (session === undefined || session.pluginSlug !== slug || session.userId !== userId) {
+    return {
+      errorResponse: errorJson(404, 'session_not_found', 'MCP session not found or expired'),
+    };
+  }
+
+  return { session: sessionStore.touch(sessionId) ?? session };
+}
+
+async function readBoundedJsonBody(
+  request: Request,
+  maxBodyBytes: number,
+): Promise<{ readonly parsed: unknown } | { readonly errorResponse: Response }> {
+  const contentLengthHeader = request.headers.get('content-length');
+  if (contentLengthHeader !== null) {
+    const declaredLength = Number(contentLengthHeader);
+    if (Number.isFinite(declaredLength) && declaredLength > maxBodyBytes) {
+      return {
+        errorResponse: errorJson(413, 'payload_too_large', 'Request body exceeds maximum size'),
+      };
+    }
+  }
+
+  if (request.body === null) {
+    return {
+      errorResponse: noStoreJson(jsonRpcErrorResponse(null, -32700, 'Parse error'), 400),
+    };
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    totalBytes += value.byteLength;
+    if (totalBytes > maxBodyBytes) {
+      await reader.cancel();
+      return {
+        errorResponse: errorJson(413, 'payload_too_large', 'Request body exceeds maximum size'),
+      };
+    }
+    chunks.push(value);
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  try {
+    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(combined);
+    return { parsed: JSON.parse(decoded) as unknown };
+  } catch {
+    return {
+      errorResponse: noStoreJson(jsonRpcErrorResponse(null, -32700, 'Parse error'), 400),
+    };
+  }
+}
+
+function handleGetSseStream(
+  request: Request,
+  session: McpSessionRecord,
+  sseKeepaliveMs: number | undefined,
+): Response {
+  let closed = false;
+  let keepaliveTimer: ReturnType<typeof setInterval> | undefined;
+  let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+
+  const cleanup = (closeController: boolean): void => {
+    if (!closed) {
+      closed = true;
+      if (keepaliveTimer !== undefined) {
+        clearInterval(keepaliveTimer);
+        keepaliveTimer = undefined;
+      }
+      request.signal.removeEventListener('abort', onAbort);
+      if (closeController) {
+        streamController?.close();
+      }
+    }
+  };
+
+  const onAbort = (): void => {
+    cleanup(true);
+  };
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      streamController = controller;
+      if (request.signal.aborted) {
+        cleanup(true);
+        return;
+      }
+      request.signal.addEventListener('abort', onAbort, { once: true });
+      if (sseKeepaliveMs !== undefined && sseKeepaliveMs > 0) {
+        keepaliveTimer = setInterval(() => {
+          controller.enqueue(textEncoder.encode(': keepalive\n\n'));
+        }, sseKeepaliveMs);
+      }
+    },
+    cancel() {
+      cleanup(false);
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      [MCP_SESSION_ID_HEADER]: session.sessionId,
+      [MCP_PROTOCOL_VERSION_HEADER]: session.protocolVersion,
+    },
+  });
+}
+
+function extractValidId(item: Record<string, unknown>): JsonRpcId {
+  const id = item['id'];
+  return typeof id === 'string' || typeof id === 'number' || id === null ? id : null;
+}
+
+async function executeToolSafely(
+  tool: { execute(args: Readonly<Record<string, unknown>>): Promise<ToolResult> },
+  args: Readonly<Record<string, unknown>>,
+): Promise<ToolResult> {
+  try {
+    return await tool.execute(args);
+  } catch (err) {
+    const text = err instanceof Error ? sanitizeUpstreamText(err.message) : 'Tool execution failed';
+    return {
+      content: [{ type: 'text', text }],
+      isError: true,
+    };
+  }
+}
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return isPlainObject(value) && Object.values(value).every((entry) => typeof entry === 'string');
+}
+
+async function dispatchJsonRpcMethod(
+  method: string,
+  id: JsonRpcId,
+  params: unknown,
+  dispatchCtx: McpPluginDispatchContext,
+  execCtx: PluginExecutionContext,
+  sessionStore: McpSessionStore,
+  serverMetadata: Readonly<Record<string, McpServerMetadataOverride>> | undefined,
+): Promise<{
+  readonly response: JsonRpcResponseObject;
+  readonly createdSession?: McpSessionRecord;
+}> {
+  const { plugin, slug } = dispatchCtx;
+
+  if (method === 'initialize') {
+    const requestedVersion = isPlainObject(params) ? params['protocolVersion'] : undefined;
+    const protocolVersion = isSupportedProtocolVersion(requestedVersion)
+      ? requestedVersion
+      : DEFAULT_MCP_PROTOCOL_VERSION;
+    const createdSession = sessionStore.create({
+      pluginSlug: slug,
+      userId: execCtx.userId,
+      protocolVersion,
+    });
+    const override = serverMetadata?.[slug];
+    const serverInfo = {
+      name: plugin.metadata.slug,
+      version: plugin.metadata.version,
+      title: override?.title ?? plugin.metadata.name,
+      description: override?.description ?? plugin.metadata.description,
+      ...(override?.websiteUrl !== undefined ? { websiteUrl: override.websiteUrl } : {}),
+      ...(override?.icons !== undefined ? { icons: override.icons } : {}),
+    };
+
+    return {
+      createdSession,
+      response: {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion,
+          capabilities: {
+            resources: { listChanged: false },
+            tools: { listChanged: false },
+            prompts: { listChanged: false },
+          },
+          serverInfo,
+        },
+      },
+    };
+  }
+
+  if (method === 'ping') {
+    return { response: { jsonrpc: '2.0', id, result: {} } };
+  }
+
+  if (method === 'resources/list') {
+    const items = await plugin.registerResources(execCtx);
+    return {
+      response: {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          resources: items.map(({ uri, name, description, mimeType }) => ({
+            uri,
+            name,
+            ...(description !== undefined ? { description } : {}),
+            ...(mimeType !== undefined ? { mimeType } : {}),
+          })),
+        },
+      },
+    };
+  }
+
+  if (method === 'resources/read') {
+    if (!isPlainObject(params) || typeof params['uri'] !== 'string' || params['uri'].length === 0) {
+      return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
+    }
+    const uri = params['uri'];
+    const items = await plugin.registerResources(execCtx);
+    const resource = items.find((item) => item.uri === uri);
+    if (resource === undefined) {
+      return { response: jsonRpcErrorResponse(id, -32002, 'Resource not found') };
+    }
+    const contents = await resource.read(uri);
+    return { response: { jsonrpc: '2.0', id, result: { contents } } };
+  }
+
+  if (method === 'tools/list') {
+    const items = await plugin.registerTools(execCtx);
+    return {
+      response: {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          tools: items.map(({ name, title, description, inputSchema, annotations }) => ({
+            name,
+            ...(title !== undefined ? { title } : {}),
+            description,
+            inputSchema,
+            ...(annotations !== undefined ? { annotations } : {}),
+          })),
+        },
+      },
+    };
+  }
+
+  if (method === 'tools/call') {
+    if (
+      !isPlainObject(params) ||
+      typeof params['name'] !== 'string' ||
+      params['name'].length === 0 ||
+      (params['arguments'] !== undefined && !isPlainObject(params['arguments']))
+    ) {
+      return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
+    }
+    const items = await plugin.registerTools(execCtx);
+    const tool = items.find((item) => item.name === params['name']);
+    if (tool === undefined) {
+      return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
+    }
+    const result = await executeToolSafely(tool, params['arguments'] ?? {});
+    return { response: { jsonrpc: '2.0', id, result } };
+  }
+
+  if (method === 'prompts/list') {
+    const items = await plugin.registerPrompts(execCtx);
+    return {
+      response: {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          prompts: items.map(({ name, title, description, arguments: promptArgs }) => ({
+            name,
+            ...(title !== undefined ? { title } : {}),
+            ...(description !== undefined ? { description } : {}),
+            ...(promptArgs !== undefined ? { arguments: promptArgs } : {}),
+          })),
+        },
+      },
+    };
+  }
+
+  if (method === 'prompts/get') {
+    if (
+      !isPlainObject(params) ||
+      typeof params['name'] !== 'string' ||
+      params['name'].length === 0 ||
+      (params['arguments'] !== undefined && !isStringRecord(params['arguments']))
+    ) {
+      return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
+    }
+    const items = await plugin.registerPrompts(execCtx);
+    const prompt = items.find((item) => item.name === params['name']);
+    if (prompt === undefined) {
+      return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
+    }
+    const result = await prompt.get(params['arguments'] ?? {});
+    return { response: { jsonrpc: '2.0', id, result } };
+  }
+
+  return { response: jsonRpcErrorResponse(id, -32601, 'Method not found') };
+}
+
+function shouldRespondWithSse(request: Request): boolean {
+  const accepted = parseAcceptMediaTypes(request.headers.get('accept') ?? '');
+  return (
+    allowsAnyMediaType(accepted, ['text/event-stream', 'text/*']) &&
+    !allowsAnyMediaType(accepted, ['application/json', 'application/*', '*/*'])
+  );
+}
+
+/**
+ * Creates an isomorphic Web Standards Streamable HTTP (`MCP 2026-07-28` + `SEP-973`)
+ * dispatch handler compatible with `registerMcpSlugRouter`.
+ */
+export function createStreamableHttpHandler(
+  options?: StreamableHttpOptions,
+): McpPluginDispatchHandler {
+  const sessionStore = options?.sessionStore ?? createMcpSessionStore();
+  const resolveExecutionContext = options?.resolveExecutionContext ?? defaultExecutionContext;
+  const maxBodyBytes = options?.maxBodyBytes ?? MCP_MAX_BODY_BYTES;
+
+  return async (dispatchCtx) => {
+    const { request, slug } = dispatchCtx;
+    const headerError = validateRequestHeaders(request, options?.allowedOrigins);
+    if (headerError !== undefined) {
+      return headerError;
+    }
+
+    const execCtx = await resolveExecutionContext(dispatchCtx);
+
+    if (request.method === 'DELETE') {
+      const sessionResult = requireValidSession(request, sessionStore, slug, execCtx.userId);
+      if ('errorResponse' in sessionResult) {
+        return sessionResult.errorResponse;
+      }
+      sessionStore.delete(sessionResult.session.sessionId);
+      return new Response(null, {
+        status: 204,
+        headers: { 'cache-control': 'no-store' },
+      });
+    }
+
+    if (request.method === 'GET') {
+      const sessionResult = requireValidSession(request, sessionStore, slug, execCtx.userId);
+      if ('errorResponse' in sessionResult) {
+        return sessionResult.errorResponse;
+      }
+      return handleGetSseStream(request, sessionResult.session, options?.sseKeepaliveMs);
+    }
+
+    const contentType = request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+    if (contentType !== 'application/json') {
+      return errorJson(415, 'unsupported_media_type', 'Content-Type must be application/json');
+    }
+
+    const bodyResult = await readBoundedJsonBody(request, maxBodyBytes);
+    if ('errorResponse' in bodyResult) {
+      return bodyResult.errorResponse;
+    }
+
+    const { parsed } = bodyResult;
+    const isBatch = Array.isArray(parsed);
+    if ((!isBatch && !isPlainObject(parsed)) || (isBatch && parsed.length === 0)) {
+      return noStoreJson(jsonRpcErrorResponse(null, -32600, 'Invalid Request'), 400);
+    }
+
+    const items: unknown[] = isBatch ? parsed : [parsed];
+    const hasInitialize = items.some(
+      (item) => isPlainObject(item) && item['jsonrpc'] === '2.0' && item['method'] === 'initialize',
+    );
+
+    if (hasInitialize && (isBatch || request.headers.get(MCP_SESSION_ID_HEADER) !== null)) {
+      return noStoreJson(jsonRpcErrorResponse(null, -32600, 'Invalid Request'), 400);
+    }
+
+    let activeSession: McpSessionRecord | undefined;
+    if (!hasInitialize) {
+      const sessionResult = requireValidSession(request, sessionStore, slug, execCtx.userId);
+      if ('errorResponse' in sessionResult) {
+        return sessionResult.errorResponse;
+      }
+      activeSession = sessionResult.session;
+    }
+
+    const responses: JsonRpcResponseObject[] = [];
+    for (const item of items) {
+      if (!isPlainObject(item) || item['jsonrpc'] !== '2.0') {
+        responses.push(
+          jsonRpcErrorResponse(
+            isPlainObject(item) ? extractValidId(item) : null,
+            -32600,
+            'Invalid Request',
+          ),
+        );
+        continue;
+      }
+
+      if (typeof item['method'] === 'string' && item['method'].length > 0) {
+        if (!('id' in item)) {
+          continue;
+        }
+        const id = extractValidId(item);
+        const dispatched = await dispatchJsonRpcMethod(
+          item['method'],
+          id,
+          item['params'],
+          dispatchCtx,
+          execCtx,
+          sessionStore,
+          options?.serverMetadata,
+        );
+        if (dispatched.createdSession !== undefined) {
+          activeSession = dispatched.createdSession;
+        }
+        responses.push(dispatched.response);
+        continue;
+      }
+
+      if ('id' in item && ('result' in item || 'error' in item)) {
+        continue;
+      }
+
+      responses.push(jsonRpcErrorResponse(extractValidId(item), -32600, 'Invalid Request'));
+    }
+
+    const sessionHeaders: Record<string, string> =
+      activeSession !== undefined
+        ? {
+            [MCP_SESSION_ID_HEADER]: activeSession.sessionId,
+            [MCP_PROTOCOL_VERSION_HEADER]: activeSession.protocolVersion,
+          }
+        : {};
+
+    if (responses.length === 0) {
+      return new Response(null, {
+        status: 202,
+        headers: {
+          'cache-control': 'no-store',
+          ...sessionHeaders,
+        },
+      });
+    }
+
+    const payload = isBatch ? responses : responses[0];
+    if (shouldRespondWithSse(request)) {
+      const bodyStream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            textEncoder.encode(`event: message\ndata: ${JSON.stringify(payload)}\n\n`),
+          );
+          controller.close();
+        },
+      });
+      return new Response(bodyStream, {
+        status: 200,
+        headers: {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-cache, no-transform',
+          ...sessionHeaders,
+        },
+      });
+    }
+
+    return noStoreJson(payload, 200, sessionHeaders);
+  };
+}
