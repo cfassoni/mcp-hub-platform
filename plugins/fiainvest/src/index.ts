@@ -13,3 +13,12 @@ export type {
   FiaInvestRefreshResponse,
   FiaInvestTokens,
 } from './client.js';
+
+export { DEFAULT_DISCOVERY_CACHE_TTL_MS, createFiaInvestDiscovery } from './discovery.js';
+export type {
+  ExpirationDiscoveryOptions,
+  FiaInvestDiscovery,
+  FiaInvestDiscoveryOptions,
+  SimplifiedWallet,
+  WalletDiscoveryOptions,
+} from './discovery.js';
