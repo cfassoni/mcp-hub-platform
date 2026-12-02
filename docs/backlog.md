@@ -149,9 +149,25 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 
 | ID | Task | Tier | Status | Dependencies | Acceptance Criteria (DoD) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **TSK-03.1** | Multi-Tenant Slug Router (`/:slug/mcp`) | Standard | todo | TSK-01.2 | Dynamic Hono router dispatching requests to registered `IMcpPlugin` instances by slug. |
+| **TSK-03.1** (#38) | Multi-Tenant Slug Router (`/:slug/mcp`) | Standard | done | TSK-01.2 | Dynamic Hono `PluginRegistry` and `/:slug/mcp` router (`apps/mcp-gateway/src/mcp/slug-router.ts`) dispatching `GET`/`POST`/`DELETE` to registered `IMcpPlugin` instances by slug; 100% coverage. |
 | **TSK-03.2** | Official Streamable HTTP Transport (`MCP 2026-07-28`) | Complex | todo | TSK-03.1 | Bidirectional Streamable HTTP MCP transport with SEP-973 metadata; zero legacy SSE endpoints. |
 | **TSK-03.3** | Auth Middleware & Decrypted Session Injection | Complex | todo | TSK-02.6, TSK-03.1 | Validates Bearer token, updates `last_activity_at`, decrypts tenant credentials, injects scoped plugin context. |
+
+### Micro-Spec: `TSK-03.1` (#38) — Multi-Tenant Slug Router (`/:slug/mcp`)
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* Pure Web-Standards `PluginRegistry` (`createPluginRegistry`, `PluginRegistry`) and dynamic Hono `/:slug/mcp` router (`registerMcpSlugRouter`) in `apps/mcp-gateway/src/mcp/slug-router.ts`, wired into `createApp` and exported from `apps/mcp-gateway/src/index.ts`.
+   - *Non-Scope:* MCP Streamable HTTP JSON-RPC/SSE transport (`TSK-03.2`), Bearer token DB validation & credential decryption (`TSK-03.3`), legacy SSE endpoints (prohibited), and FIA Invest plugin implementation (`Epic 04`).
+2. **Input/Output Contract:**
+   - `createPluginRegistry(plugins?)` validates each `IMcpPlugin.metadata.slug` via `assertValidPluginSlug`, rejects duplicate slugs, and exposes `get(slug)`, `has(slug)`, `list()`, and `slugs()`.
+   - `registerMcpSlugRouter(app, { registry, dispatch? })` mounts `GET`, `POST`, and `DELETE` on `/:slug/mcp`: rejects invalid or unregistered slugs with `404` (`{ error: 'not_found', error_description: 'Plugin not found' }`, `Cache-Control: no-store`); delegates registered slugs to `dispatch({ request, plugin, slug })` (returning `501 not_implemented` with `Cache-Control: no-store` if `dispatch` is unconfigured).
+   - `GatewayAppOptions` adds optional `plugins?: readonly IMcpPlugin[] | PluginRegistry` and `mcpDispatch?: McpPluginDispatchHandler`.
+3. **Invariants & Failure Modes:**
+   - Zero `node:*`, zero `process.env`, zero `Buffer` in `apps/mcp-gateway/src/mcp/slug-router.ts`.
+   - Uncaught synchronous/async errors in `dispatch` fail closed with `500` (`{ error: 'server_error', error_description: 'Plugin dispatch failed' }`, `Cache-Control: no-store`) without leaking internal details.
+   - Preserves `registerMcpChallengeMiddleware` ordering so anonymous `/:slug/mcp` requests still receive `401 WWW-Authenticate` before reaching slug dispatch.
+4. **Verification Criteria:**
+   - Pre-implementation red test (`apps/mcp-gateway/test/slug-router.test.ts`) fails reproducibly; post-implementation `npm run build`, `npm run gate` (100% V8 coverage, zero `/* v8 ignore */`), and `npm audit --audit-level=high` exit `0`.
 
 ---
 
