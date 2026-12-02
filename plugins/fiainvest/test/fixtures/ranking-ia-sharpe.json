@@ -1,0 +1,13 @@
+{
+  "count": 1,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "ticker": "PRIO3",
+      "predictedrank": 1,
+      "percentile": 94.5,
+      "cluster": "A"
+    }
+  ]
+}

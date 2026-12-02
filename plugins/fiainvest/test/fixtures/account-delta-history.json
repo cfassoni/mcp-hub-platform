@@ -1,0 +1,16 @@
+{
+  "count": 1,
+  "results": [
+    {
+      "id": 9001,
+      "year": 2026,
+      "month": 11,
+      "period": "2026-11",
+      "account": "1001",
+      "delta": 4250.75,
+      "stock_wallets_delta": 3800.25,
+      "details": {},
+      "is_pending_processing": false
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "count": 1,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": 7001,
+      "ticker": "ITUB4",
+      "event_type": "DIVIDEND",
+      "ex_date": "2026-11-25",
+      "payment_date": "2026-12-02",
+      "value_per_share": 0.241
+    }
+  ]
+}

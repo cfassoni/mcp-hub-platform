@@ -1,0 +1,15 @@
+[
+  {
+    "key": "sell_percentile_threshold",
+    "default_value": "80",
+    "label": "Percentil de corte de venda",
+    "type": "number",
+    "category": "options",
+    "description": "Percentil mínimo para venda coberta",
+    "choices": [],
+    "upper_limit": null,
+    "lower_limit": null,
+    "user_defined_value": null,
+    "visible": true
+  }
+]

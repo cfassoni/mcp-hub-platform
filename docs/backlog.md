@@ -179,7 +179,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **TSK-04.1** (#44) | Resilient `FiaInvestClient` & Real JSON Fixtures | Standard | done | TSK-01.2 | Typed `fetch` client (`AbortSignal.timeout(30_000)`), JWT login, singleflight 401 refresh, sanitized `UpstreamClientError`, and offline DRF JSON fixtures in `plugins/fiainvest`; 100% coverage. |
 | **TSK-04.2** (#46) | Dynamic Wallet & Option Expiration Discovery | Standard | done | TSK-04.1 | Resolves friendly wallet names via `simplified_list` and nearest option expiration via `option_expiration_dates` with TTL cache and fail-closed `UpstreamClientError` in `plugins/fiainvest/src/discovery.ts`; 100% coverage. |
-| **TSK-04.3** | 8 Passive Context Resources (`fiainvest://*`) | Standard | todo | TSK-04.1 | Exposes all 8 `fiainvest://` resources with pass-through fidelity and 100% statement coverage. |
+| **TSK-04.3** (#48) | 8 Passive Context Resources (`fiainvest://*`) | Standard | done | TSK-04.1 | Exposes all 8 `fiainvest://*` passive MCP resources with `pt-BR` metadata and `application/json` pass-through fidelity in `plugins/fiainvest/src/resources.ts`; 100% coverage. |
 | **TSK-04.4** | 13 Operational & Analytical Tools (`pt-BR`) | Complex | todo | TSK-04.2 | Implements all 13 FIA Invest tools validated against real fixtures with 100% statement coverage. |
 | **TSK-04.5** | 2 Guided Prompts (`rotina-diaria-fia`, `analise-cenario-vencimento`) | Standard | todo | TSK-04.4 | Exposes both guided workflows orchestrating the corresponding tools. |
 
@@ -217,6 +217,28 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
    - Zero `node:*`, zero `process.env`, zero `Buffer`, zero `/* v8 ignore */` in `plugins/fiainvest/src/discovery.ts`.
 4. **Verification Criteria:**
    - Pre-implementation red test (`plugins/fiainvest/test/discovery.test.ts`) fails reproducibly; post-implementation `npm run build`, `npm run gate` (100% V8 coverage on `plugins/fiainvest/src/**`), and `npm audit --audit-level=high` exit `0`.
+
+### Micro-Spec: `TSK-04.3` (#48) — 8 Passive Context Resources (`fiainvest://*`)
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* Pure Web-Standards `createFiaInvestResources(client, signal?)` (`plugins/fiainvest/src/resources.ts`, re-exported from `plugins/fiainvest/src/index.ts`) exposing all 8 `fiainvest://*` `ResourceDefinition` entries with `pt-BR` names/descriptions and `application/json` pass-through payloads, plus offline DRF JSON fixtures.
+   - *Non-Scope:* 13 operational/analytical tools (`TSK-04.4`), 2 guided prompts (`TSK-04.5`), and full `IMcpPlugin` factory assembly (`TSK-04.5`).
+2. **Input/Output Contract:**
+   - `FIAINVEST_RESOURCE_URIS` and `createFiaInvestResources(client, signal?)` expose the 8 canonical `ResourceDefinition`s:
+     - `fiainvest://notificacoes/recentes` (`GET /api/user/communications/?type=unread`)
+     - `fiainvest://dashboard/resumo` (`day_partial_result`, `account_cashflow`, `account_delta_history`)
+     - `fiainvest://carteiras/posicoes` (`simplified_list`, `current_positions`, `account_open_options_positions`)
+     - `fiainvest://posicoes/eventos` (`GET /api/wallet/position_events/`)
+     - `fiainvest://ranking/ia-atual` (`ranking_ia_sharpe`, `clusters`)
+     - `fiainvest://configuracoes/parametros` (`GET /api/user/personalization_parameters/`)
+     - `fiainvest://mercado/calendario` (`GET /api/resources/calendar/`)
+     - `fiainvest://opcoes/vencimentos` (`GET /api/options_income/option_expiration_dates/`)
+   - Each `read(uri)` returns `[{ uri, mimeType: 'application/json', text: JSON.stringify(rawUpstream) }]` without mutating or rounding upstream values.
+3. **Invariants & Failure Modes:**
+   - Zero `node:*`, zero `process.env`, zero `Buffer`, zero `/* v8 ignore */` in `plugins/fiainvest/src/resources.ts`.
+   - Upstream failures propagate as sanitized `UpstreamClientError`; calling `read(wrongUri)` throws `UpstreamClientError(404)`.
+4. **Verification Criteria:**
+   - Pre-implementation red test (`plugins/fiainvest/test/resources.test.ts`) fails reproducibly; post-implementation `npm run build`, `npm run gate` (100% V8 coverage on `plugins/fiainvest/src/**`), and `npm audit --audit-level=high` exit `0`.
 
 ---
 
