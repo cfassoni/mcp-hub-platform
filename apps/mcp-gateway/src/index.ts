@@ -3,6 +3,13 @@ import { Hono } from 'hono';
 import type { GatewayConfig } from './config.js';
 import { registerMcpChallengeMiddleware } from './oauth/challenge.js';
 import { createCimdValidator, type CimdFetchFn, type ICimdValidator } from './oauth/cimd.js';
+import {
+  createSsoAuthorizeHandler,
+  registerSsoConsentRoutes,
+  type PluginAuthDescriptor,
+  type SsoConsentRoutesOptions,
+  type UpstreamLoginVerifier,
+} from './oauth/consent-routes.js';
 import { registerDcrRoutes, type DcrRoutesOptions } from './oauth/dcr.js';
 import { registerDiscoveryRoutes } from './oauth/discovery.js';
 import {
@@ -31,12 +38,29 @@ export interface GatewayAppOptions {
     | 'defaultPluginSlug'
     | 'authorizeHandler'
   >;
+  readonly encryptionMasterKey?: string;
+  readonly sessionTtlDays?: number;
+  readonly loginVerifier?: UpstreamLoginVerifier;
+  readonly resolvePluginAuth?: (pluginSlug: string) => PluginAuthDescriptor | undefined;
+  readonly ssoOptions?: Omit<
+    SsoConsentRoutesOptions,
+    | 'appBaseUrl'
+    | 'storage'
+    | 'cimdValidator'
+    | 'scopesSupported'
+    | 'defaultPluginSlug'
+    | 'encryptionMasterKey'
+    | 'sessionTtlDays'
+    | 'loginVerifier'
+    | 'resolvePluginAuth'
+  >;
 }
 
 /** Creates the isomorphic Hono gateway application. */
 export function createApp(options?: GatewayAppOptions): Hono {
   const app = new Hono();
   const appBaseUrl = options?.appBaseUrl ?? options?.config?.appBaseUrl;
+  const encryptionMasterKey = options?.encryptionMasterKey ?? options?.config?.encryptionMasterKey;
   const scopeOptions =
     options?.scopesSupported !== undefined ? { scopesSupported: options.scopesSupported } : {};
 
@@ -46,6 +70,21 @@ export function createApp(options?: GatewayAppOptions): Hono {
       ...(options?.storage !== undefined ? { storage: options.storage } : {}),
       ...(options?.cimdFetch !== undefined ? { fetchFn: options.cimdFetch } : {}),
     });
+
+  const ssoEnabled =
+    options?.authorizeHandler === undefined &&
+    encryptionMasterKey !== undefined &&
+    options?.storage !== undefined &&
+    appBaseUrl !== undefined;
+
+  const authorizeHandler =
+    options?.authorizeHandler ??
+    (ssoEnabled
+      ? createSsoAuthorizeHandler({
+          resolvePluginAuth: options?.resolvePluginAuth,
+          generateToken: options?.ssoOptions?.generateToken,
+        })
+      : undefined);
 
   app.get('/health', (c) => c.json(createHealthPayload()));
 
@@ -65,9 +104,24 @@ export function createApp(options?: GatewayAppOptions): Hono {
     cimdValidator,
     ...scopeOptions,
     defaultPluginSlug: options?.defaultPluginSlug,
-    authorizeHandler: options?.authorizeHandler,
+    authorizeHandler,
     ...options?.handshakeOptions,
   });
+
+  if (ssoEnabled) {
+    registerSsoConsentRoutes(app, {
+      appBaseUrl,
+      storage: options.storage,
+      cimdValidator,
+      ...scopeOptions,
+      defaultPluginSlug: options?.defaultPluginSlug,
+      encryptionMasterKey,
+      sessionTtlDays: options?.sessionTtlDays,
+      loginVerifier: options?.loginVerifier,
+      resolvePluginAuth: options?.resolvePluginAuth,
+      ...options?.ssoOptions,
+    });
+  }
 
   registerMcpChallengeMiddleware(app, {
     appBaseUrl,
@@ -214,3 +268,50 @@ export type {
   ResolvedResourceTarget,
   ValidatedAuthorizeRequest,
 } from './oauth/handshake.js';
+
+export {
+  CSRF_COOKIE_TTL_SECONDS,
+  DEFAULT_SESSION_TTL_DAYS,
+  MAX_COOKIE_HEADER_LENGTH,
+  MAX_SESSION_TTL_DAYS,
+  MCPHUB_CSRF_COOKIE_NAME,
+  MIN_SESSION_TTL_DAYS,
+  createSsoSession,
+  extractCookieValue,
+  extractSessionCookie,
+  formatClearCsrfCookie,
+  formatClearSessionCookie,
+  formatCsrfCookie,
+  resolveSessionTtlSeconds,
+  resolveSsoSession,
+  revokeSsoSession,
+  verifyCsrfTokens,
+} from './oauth/sso-session.js';
+export type {
+  CreateSsoSessionInput,
+  CreatedSsoSession,
+  ResolvedSsoSession,
+} from './oauth/sso-session.js';
+
+export {
+  DEFAULT_LOGIN_PROMPT,
+  PORTAL_SECURITY_HEADERS,
+  applyPortalSecurityHeaders,
+  createPortalHtmlResponse,
+  escapeHtml,
+  renderConsentPage,
+  renderLoginPage,
+} from './oauth/consent-ui.js';
+export type { ConsentPageInput, LoginPageInput } from './oauth/consent-ui.js';
+
+export {
+  CONSENT_FORM_MAX_BYTES,
+  createSsoAuthorizeHandler,
+  registerSsoConsentRoutes,
+} from './oauth/consent-routes.js';
+export type {
+  PluginAuthDescriptor,
+  SsoAuthorizeHandlerOptions,
+  SsoConsentRoutesOptions,
+  UpstreamLoginVerifier,
+} from './oauth/consent-routes.js';
