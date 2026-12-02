@@ -1,0 +1,648 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { UpstreamClientError } from '@mcphub/core';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  FIAINVEST_TOOL_NAMES,
+  createFiaInvestClient,
+  createFiaInvestDiscovery,
+  createFiaInvestTools,
+  type FiaInvestFetchFn,
+  type FiaInvestToolName,
+} from '../src/index.js';
+
+function loadFixture(name: string): unknown {
+  const path = fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
+  return JSON.parse(readFileSync(path, 'utf8')) as unknown;
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+function createHarness(
+  handler: (url: URL, init?: RequestInit) => Response | Promise<Response>,
+  options: { nowMs?: number } = {},
+) {
+  const fetchFn = vi.fn<FiaInvestFetchFn>((input, init) => {
+    const url = new URL(
+      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+    );
+    return Promise.resolve(handler(url, init));
+  });
+
+  const client = createFiaInvestClient({
+    tokens: { access: 'tok-synthetic', refresh: 'ref-synthetic' },
+    fetchFn,
+  });
+
+  const discovery = createFiaInvestDiscovery(client, {
+    now: () => options.nowMs ?? Date.parse('2026-12-01T12:00:00Z'),
+  });
+
+  return { fetchFn, client, discovery };
+}
+
+function getTool(tools: ReturnType<typeof createFiaInvestTools>, name: FiaInvestToolName) {
+  const tool = tools.find((t) => t.name === name);
+  if (!tool) {
+    throw new Error(`Missing tool: ${name}`);
+  }
+  return tool;
+}
+
+describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tools.ts)', () => {
+  it('exports exact 13 FIAINVEST_TOOL_NAMES with pt-BR metadata, strict schemas, and readOnly annotations', () => {
+    expect(FIAINVEST_TOOL_NAMES).toEqual([
+      'obter_acoes_a_realizar',
+      'consultar_notificacoes',
+      'consultar_honrar_puts',
+      'consultar_ranking_ia',
+      'consultar_sugestoes_aporte',
+      'consultar_monitor_opcoes',
+      'consultar_exercicio_opcoes',
+      'consultar_pnl_e_renda',
+      'calcular_hedge_beta',
+      'consultar_eventos_posicao',
+      'consultar_historico_operacoes',
+      'consultar_alocacao_carteiras',
+      'simular_estrutura_opcoes',
+    ]);
+
+    const { client, discovery } = createHarness(() => jsonResponse({}));
+    const tools = createFiaInvestTools(client, discovery);
+
+    expect(tools).toHaveLength(13);
+    expect(tools.map((t) => t.name)).toEqual([...FIAINVEST_TOOL_NAMES]);
+
+    for (const tool of tools) {
+      expect(tool.title).toBeDefined();
+      expect(tool.title!.length).toBeGreaterThan(5);
+      expect(tool.description.length).toBeGreaterThan(15);
+      expect(tool.inputSchema.type).toBe('object');
+      expect(tool.inputSchema.additionalProperties).toBe(false);
+      expect(tool.annotations).toEqual({
+        title: tool.title,
+        readOnlyHint: true,
+        idempotentHint: true,
+        openWorldHint: true,
+      });
+    }
+  });
+
+  it('executes wallet-scoped tools with dynamic wallet resolution and pass-through fidelity', async () => {
+    const simplifiedList = loadFixture('simplified-list.json');
+    const walletActions = loadFixture('wallet-actions.json');
+    const putHonoring = loadFixture('put-honoring.json');
+    const purchaseList = loadFixture('purchase-list.json');
+    const financialDelta = loadFixture('financial-delta.json');
+    const nonOptionTickers = loadFixture('non-option-tickers.json');
+
+    const requested: string[] = [];
+    const { client, discovery } = createHarness((url) => {
+      requested.push(url.pathname + url.search);
+      switch (url.pathname) {
+        case '/api/wallet/wallets/simplified_list/':
+          return jsonResponse(simplifiedList);
+        case '/api/wallet/wallets/201a2745-be0d-4c73-9a86-6c1468aa2a80/actions/':
+          return jsonResponse(walletActions);
+        case '/api/wallet/wallets/61707c0c-4a3c-4bdd-8e0c-57e709c7d052/actions/':
+          return jsonResponse(walletActions);
+        case '/api/wallet/wallets/201a2745-be0d-4c73-9a86-6c1468aa2a80/put_honoring_capital_distribution/':
+          return jsonResponse(putHonoring);
+        case '/api/plurii_ia/ai_ranking_purchase_list/':
+          return jsonResponse(purchaseList);
+        case '/api/wallet/wallets/201a2745-be0d-4c73-9a86-6c1468aa2a80/financial_delta/':
+          return jsonResponse(financialDelta);
+        case '/api/wallet/wallets/201a2745-be0d-4c73-9a86-6c1468aa2a80/get_wallet_non_option_tickers/':
+          return jsonResponse(nonOptionTickers);
+        default:
+          return jsonResponse({ detail: 'Not found' }, 404);
+      }
+    });
+
+    const tools = createFiaInvestTools(client, discovery);
+
+    // 1. obter_acoes_a_realizar (default first active wallet, array payload wrapped in { data })
+    const resActionsDefault = await getTool(tools, 'obter_acoes_a_realizar').execute({});
+    expect(resActionsDefault.isError).toBeUndefined();
+    expect(resActionsDefault.content).toEqual([
+      { type: 'text', text: JSON.stringify(walletActions) },
+    ]);
+    expect(resActionsDefault.structuredContent).toEqual({ data: walletActions });
+
+    // 1b. obter_acoes_a_realizar (explicit nome_carteira)
+    const resActionsNamed = await getTool(tools, 'obter_acoes_a_realizar').execute({
+      nome_carteira: 'XP Dividendos',
+    });
+    expect(resActionsNamed.isError).toBeUndefined();
+    expect(requested).toContain(
+      '/api/wallet/wallets/61707c0c-4a3c-4bdd-8e0c-57e709c7d052/actions/',
+    );
+
+    // 3. consultar_honrar_puts (object payload directly in structuredContent)
+    const resPuts = await getTool(tools, 'consultar_honrar_puts').execute({
+      nome_carteira: 'BTG_ACOES',
+    });
+    expect(resPuts.isError).toBeUndefined();
+    expect(resPuts.content).toEqual([{ type: 'text', text: JSON.stringify(putHonoring) }]);
+    expect(resPuts.structuredContent).toEqual(putHonoring);
+
+    // 5. consultar_sugestoes_aporte
+    const resAporte = await getTool(tools, 'consultar_sugestoes_aporte').execute({
+      nome_carteira: 'BTG Caixa',
+    });
+    expect(resAporte.isError).toBeUndefined();
+    expect(requested).toContain(
+      '/api/plurii_ia/ai_ranking_purchase_list/?wallet_id=2bdb4b9d-ec6a-4faf-8863-4d76e484612d',
+    );
+    expect(resAporte.structuredContent).toEqual({ data: purchaseList });
+
+    // 9. calcular_hedge_beta
+    const resHedge = await getTool(tools, 'calcular_hedge_beta').execute({});
+    expect(resHedge.isError).toBeUndefined();
+    const expectedHedge = {
+      wallet_id: '201a2745-be0d-4c73-9a86-6c1468aa2a80',
+      wallet_name: 'BTG Ações',
+      financial_delta: financialDelta,
+      non_option_tickers: nonOptionTickers,
+    };
+    expect(resHedge.content).toEqual([{ type: 'text', text: JSON.stringify(expectedHedge) }]);
+    expect(resHedge.structuredContent).toEqual(expectedHedge);
+  });
+
+  it('executes account, ranking, events, operations, and notifications tools with query forwarding', async () => {
+    const communications = loadFixture('communications-unread.json');
+    const ranking = loadFixture('ranking-ia-sharpe.json');
+    const exercise = loadFixture('options-exercise.json');
+    const events = loadFixture('position-events.json');
+    const operations = loadFixture('stock-operations.json');
+
+    const requested: string[] = [];
+    const { client, discovery } = createHarness((url) => {
+      requested.push(url.pathname + url.search);
+      switch (url.pathname) {
+        case '/api/user/communications/':
+          return jsonResponse(communications);
+        case '/api/plurii_ia/ranking_ia_sharpe/':
+          return jsonResponse(ranking);
+        case '/api/wallet/account_options_exercise/':
+          return jsonResponse(exercise);
+        case '/api/wallet/position_events/':
+          return jsonResponse(events);
+        case '/api/wallet/stock_operations/':
+          return jsonResponse(operations);
+        default:
+          return jsonResponse({ detail: 'Not found' }, 404);
+      }
+    });
+
+    const tools = createFiaInvestTools(client, discovery);
+
+    // 2. consultar_notificacoes defaults + explicit
+    const resNotifDefault = await getTool(tools, 'consultar_notificacoes').execute({});
+    expect(resNotifDefault.isError).toBeUndefined();
+    expect(requested).toContain('/api/user/communications/?page_size=10&type=unread');
+
+    await getTool(tools, 'consultar_notificacoes').execute({
+      apenas_nao_lidas: false,
+      limite: 25,
+    });
+    expect(requested).toContain('/api/user/communications/?page_size=25');
+
+    // 4. consultar_ranking_ia defaults + filters
+    await getTool(tools, 'consultar_ranking_ia').execute({});
+    expect(requested).toContain('/api/plurii_ia/ranking_ia_sharpe/');
+
+    const resRankFiltered = await getTool(tools, 'consultar_ranking_ia').execute({
+      idiv: true,
+      market_maker: false,
+      ibov: true,
+      smll: false,
+      ticker: ' PETR4 ',
+    });
+    expect(resRankFiltered.isError).toBeUndefined();
+    expect(requested).toContain(
+      '/api/plurii_ia/ranking_ia_sharpe/?idiv=true&market_maker=false&ibov=true&smll=false&ticker=PETR4',
+    );
+
+    // 7. consultar_exercicio_opcoes
+    const resEx = await getTool(tools, 'consultar_exercicio_opcoes').execute({});
+    expect(resEx.isError).toBeUndefined();
+    expect(resEx.structuredContent).toEqual({ data: exercise });
+
+    // 10. consultar_eventos_posicao
+    await getTool(tools, 'consultar_eventos_posicao').execute({});
+    expect(requested).toContain('/api/wallet/position_events/');
+
+    await getTool(tools, 'consultar_eventos_posicao').execute({
+      ticker: ' BBAS3 ',
+      apenas_pendentes: true,
+    });
+    expect(requested).toContain('/api/wallet/position_events/?ticker=BBAS3&status=pending');
+
+    // 11. consultar_historico_operacoes
+    await getTool(tools, 'consultar_historico_operacoes').execute({});
+    expect(requested).toContain('/api/wallet/stock_operations/?page_size=20');
+
+    const resOps = await getTool(tools, 'consultar_historico_operacoes').execute({
+      ticker: ' ITUB4 ',
+      limite: 50,
+    });
+    expect(resOps.isError).toBeUndefined();
+    expect(requested).toContain('/api/wallet/stock_operations/?page_size=50&ticker=ITUB4');
+    expect(resOps.structuredContent).toEqual(operations);
+  });
+
+  it('dispatches all tipo x granularidade combinations in consultar_pnl_e_renda', async () => {
+    const fixtures: Readonly<Record<string, unknown>> = {
+      '/api/pnl/pnl_chart_data/': loadFixture('pnl-chart-data.json'),
+      '/api/pnl/monthly_income_chart_data/': loadFixture('monthly-income-chart-data.json'),
+      '/api/pnl/account_daily/': loadFixture('account-daily.json'),
+      '/api/pnl/account_monthly/': loadFixture('account-monthly.json'),
+      '/api/pnl/account_yearly/': loadFixture('account-yearly.json'),
+      '/api/pnl/account_monthly_income/': loadFixture('account-monthly-income.json'),
+      '/api/pnl/account_proportional_income/': loadFixture('account-proportional-income.json'),
+    };
+
+    const requested: string[] = [];
+    const { client, discovery } = createHarness((url) => {
+      requested.push(url.pathname + url.search);
+      const data = fixtures[url.pathname];
+      return data !== undefined ? jsonResponse(data) : jsonResponse({ detail: 'Not found' }, 404);
+    });
+
+    const pnlTool = getTool(createFiaInvestTools(client, discovery), 'consultar_pnl_e_renda');
+
+    // Default: tipo='ambos', granularidade='resumo', meses=6
+    const resDefault = await pnlTool.execute({});
+    expect(resDefault.isError).toBeUndefined();
+    expect(resDefault.structuredContent).toEqual({
+      tipo: 'ambos',
+      granularidade: 'resumo',
+      meses: 6,
+      pnl: fixtures['/api/pnl/pnl_chart_data/'],
+      renda: fixtures['/api/pnl/monthly_income_chart_data/'],
+    });
+    expect(requested).toContain('/api/pnl/pnl_chart_data/?months=6');
+    expect(requested).toContain('/api/pnl/monthly_income_chart_data/?months=6');
+
+    const matrix: ReadonlyArray<{
+      granularidade: 'resumo' | 'diario' | 'mensal' | 'anual';
+      pnlPath: string;
+      rendaPath: string;
+    }> = [
+      {
+        granularidade: 'resumo',
+        pnlPath: '/api/pnl/pnl_chart_data/',
+        rendaPath: '/api/pnl/monthly_income_chart_data/',
+      },
+      {
+        granularidade: 'diario',
+        pnlPath: '/api/pnl/account_daily/',
+        rendaPath: '/api/pnl/account_proportional_income/',
+      },
+      {
+        granularidade: 'mensal',
+        pnlPath: '/api/pnl/account_monthly/',
+        rendaPath: '/api/pnl/account_monthly_income/',
+      },
+      {
+        granularidade: 'anual',
+        pnlPath: '/api/pnl/account_yearly/',
+        rendaPath: '/api/pnl/account_monthly_income/',
+      },
+    ];
+
+    for (const entry of matrix) {
+      const resPnl = await pnlTool.execute({
+        tipo: 'pnl',
+        granularidade: entry.granularidade,
+        meses: 12,
+      });
+      expect(resPnl.isError).toBeUndefined();
+      expect(requested).toContain(`${entry.pnlPath}?months=12`);
+      const expectedPnl = fixtures[entry.pnlPath];
+      expect(resPnl.structuredContent).toEqual(
+        Array.isArray(expectedPnl) ? { data: expectedPnl } : expectedPnl,
+      );
+
+      const resRenda = await pnlTool.execute({
+        tipo: 'renda',
+        granularidade: entry.granularidade,
+        meses: 12,
+      });
+      expect(resRenda.isError).toBeUndefined();
+      expect(requested).toContain(`${entry.rendaPath}?months=12`);
+      const expectedRenda = fixtures[entry.rendaPath];
+      expect(resRenda.structuredContent).toEqual(
+        Array.isArray(expectedRenda) ? { data: expectedRenda } : expectedRenda,
+      );
+
+      const resAmbos = await pnlTool.execute({
+        tipo: 'ambos',
+        granularidade: entry.granularidade,
+        meses: 3,
+      });
+      expect(resAmbos.isError).toBeUndefined();
+      expect(resAmbos.structuredContent).toEqual({
+        tipo: 'ambos',
+        granularidade: entry.granularidade,
+        meses: 3,
+        pnl: expectedPnl,
+        renda: expectedRenda,
+      });
+    }
+  });
+
+  it('resolves nearest expiration_date dynamically and forwards monitor & strategy builder payloads', async () => {
+    const expirationDates = loadFixture('option-expiration-dates.json');
+    const monitor = loadFixture('options-monitor.json');
+    const strategyResult = loadFixture('option-strategy-builder.json');
+
+    const requested: string[] = [];
+    const postBodies: unknown[] = [];
+    const { client, discovery } = createHarness((url, init) => {
+      requested.push(`${init?.method ?? 'GET'} ${url.pathname}${url.search}`);
+      if (init?.method === 'POST' && typeof init.body === 'string') {
+        postBodies.push(JSON.parse(init.body));
+      }
+
+      switch (url.pathname) {
+        case '/api/options_income/option_expiration_dates/':
+          return jsonResponse(expirationDates);
+        case '/api/options_income/options_monitor_builder/':
+          return jsonResponse(monitor);
+        case '/api/options_income/option_strategy_builder/':
+          return jsonResponse(strategyResult);
+        default:
+          return jsonResponse({ detail: 'Not found' }, 404);
+      }
+    });
+
+    const tools = createFiaInvestTools(client, discovery);
+
+    // 6. consultar_monitor_opcoes (omitted expiration_date -> '2026-12-18')
+    const resMonitorAuto = await getTool(tools, 'consultar_monitor_opcoes').execute({
+      base_ticker: ' PETR4 ',
+    });
+    expect(resMonitorAuto.isError).toBeUndefined();
+    expect(requested).toContain('GET /api/options_income/option_expiration_dates/');
+    expect(requested).toContain(
+      'GET /api/options_income/options_monitor_builder/?base_ticker=PETR4&expiration_date=2026-12-18',
+    );
+    expect(resMonitorAuto.structuredContent).toEqual(monitor);
+
+    // 6b. consultar_monitor_opcoes (explicit expiration_date & deltas)
+    const resMonitorExplicit = await getTool(tools, 'consultar_monitor_opcoes').execute({
+      base_ticker: 'VALE3',
+      expiration_date: '2027-01-15',
+      lower_delta: -0.4,
+      upper_delta: 0.6,
+    });
+    expect(resMonitorExplicit.isError).toBeUndefined();
+    expect(requested).toContain(
+      'GET /api/options_income/options_monitor_builder/?base_ticker=VALE3&expiration_date=2027-01-15&lower_delta=-0.4&upper_delta=0.6',
+    );
+
+    // 13. simular_estrutura_opcoes (omitted expiration_date)
+    const legs = [{ ticker: 'PETRL380', side: 'SELL', quantity: 500 }];
+    const resSimAuto = await getTool(tools, 'simular_estrutura_opcoes').execute({
+      base_ticker: ' PETR4 ',
+      options_list: legs,
+    });
+    expect(resSimAuto.isError).toBeUndefined();
+    expect(postBodies[0]).toEqual({
+      base_ticker: 'PETR4',
+      expiration_date: '2026-12-18',
+      options_list: legs,
+    });
+    expect(resSimAuto.structuredContent).toEqual(strategyResult);
+
+    // 13b. simular_estrutura_opcoes (explicit expiration_date + asset_amount)
+    const resSimExplicit = await getTool(tools, 'simular_estrutura_opcoes').execute({
+      base_ticker: 'PETR4',
+      expiration_date: '2027-02-19',
+      options_list: legs,
+      asset_amount: 500,
+    });
+    expect(resSimExplicit.isError).toBeUndefined();
+    expect(postBodies[1]).toEqual({
+      base_ticker: 'PETR4',
+      expiration_date: '2027-02-19',
+      options_list: legs,
+      asset_amount: 500,
+    });
+  });
+
+  it('resolves account_id dynamically for consultar_alocacao_carteiras (array & paginated DRF)', async () => {
+    const walletAllocations = loadFixture('wallet-allocations.json');
+    const externalWallets = loadFixture('external-wallets.json');
+    const walletTargets = loadFixture('wallet-targets.json');
+
+    for (const accountsPayload of [
+      [{ id: '1001', account_number: '000000-0' }],
+      {
+        count: 1,
+        next: null,
+        previous: null,
+        results: [{ id: '1001', account_number: '000000-0' }],
+      },
+    ]) {
+      const requested: string[] = [];
+      const { client, discovery } = createHarness((url) => {
+        requested.push(url.pathname);
+        switch (url.pathname) {
+          case '/api/wallet/wallet_allocations/':
+            return jsonResponse(walletAllocations);
+          case '/api/allocation/external-wallets/':
+            return jsonResponse(externalWallets);
+          case '/api/user/accounts/':
+            return jsonResponse(accountsPayload);
+          case '/api/user/accounts/1001/wallet_targets/':
+            return jsonResponse(walletTargets);
+          default:
+            return jsonResponse({ detail: 'Not found' }, 404);
+        }
+      });
+
+      const tool = getTool(createFiaInvestTools(client, discovery), 'consultar_alocacao_carteiras');
+      const result = await tool.execute({});
+      expect(result.isError).toBeUndefined();
+      expect(requested).toContain('/api/user/accounts/1001/wallet_targets/');
+      expect(result.structuredContent).toEqual({
+        wallet_allocations: walletAllocations,
+        external_wallets: externalWallets,
+        account_id: '1001',
+        wallet_targets: walletTargets,
+      });
+    }
+  });
+
+  it('forwards AbortSignal to upstream client and discovery calls', async () => {
+    const controller = new AbortController();
+    const receivedSignals: Array<AbortSignal | null | undefined> = [];
+
+    const { client, discovery } = createHarness((url, init) => {
+      receivedSignals.push(init?.signal);
+      if (url.pathname === '/api/wallet/wallets/simplified_list/') {
+        return jsonResponse(loadFixture('simplified-list.json'));
+      }
+      return jsonResponse(loadFixture('wallet-actions.json'));
+    });
+
+    const tools = createFiaInvestTools(client, discovery, controller.signal);
+    const spyClientGet = vi.spyOn(client, 'get');
+    const spyResolveWallet = vi.spyOn(discovery, 'resolveWallet');
+
+    await getTool(tools, 'obter_acoes_a_realizar').execute({});
+
+    expect(spyResolveWallet).toHaveBeenCalledWith(undefined, { signal: controller.signal });
+    expect(spyClientGet).toHaveBeenCalledWith(
+      '/api/wallet/wallets/201a2745-be0d-4c73-9a86-6c1468aa2a80/actions/',
+      undefined,
+      controller.signal,
+    );
+    expect(receivedSignals.every((s) => s instanceof AbortSignal)).toBe(true);
+  });
+
+  it('rejects invalid runtime arguments with isError: true without calling upstream fetch', async () => {
+    const { fetchFn, client, discovery } = createHarness(() => jsonResponse({}));
+    const tools = createFiaInvestTools(client, discovery);
+
+    const invalidCases: Array<{
+      tool: FiaInvestToolName;
+      args: Readonly<Record<string, unknown>>;
+    }> = [
+      {
+        tool: 'obter_acoes_a_realizar',
+        args: null as unknown as Readonly<Record<string, unknown>>,
+      },
+      { tool: 'obter_acoes_a_realizar', args: [] as unknown as Readonly<Record<string, unknown>> },
+      { tool: 'consultar_exercicio_opcoes', args: { extra: true } },
+      { tool: 'obter_acoes_a_realizar', args: { nome_carteira: '   ' } },
+      { tool: 'consultar_notificacoes', args: { apenas_nao_lidas: 'true' } },
+      { tool: 'consultar_notificacoes', args: { limite: 0 } },
+      { tool: 'consultar_notificacoes', args: { limite: 101 } },
+      { tool: 'consultar_notificacoes', args: { limite: 5.5 } },
+      { tool: 'consultar_ranking_ia', args: { idiv: 1 } },
+      { tool: 'consultar_ranking_ia', args: { ticker: '' } },
+      { tool: 'consultar_monitor_opcoes', args: {} },
+      { tool: 'consultar_monitor_opcoes', args: { base_ticker: '  ' } },
+      {
+        tool: 'consultar_monitor_opcoes',
+        args: { base_ticker: 'PETR4', expiration_date: '18-12-2026' },
+      },
+      {
+        tool: 'consultar_monitor_opcoes',
+        args: { base_ticker: 'PETR4', lower_delta: Number.NaN },
+      },
+      {
+        tool: 'consultar_monitor_opcoes',
+        args: { base_ticker: 'PETR4', upper_delta: Number.POSITIVE_INFINITY },
+      },
+      { tool: 'consultar_pnl_e_renda', args: { tipo: 'invalido' } },
+      { tool: 'consultar_pnl_e_renda', args: { granularidade: 'semanal' } },
+      { tool: 'consultar_pnl_e_renda', args: { meses: 0 } },
+      { tool: 'consultar_pnl_e_renda', args: { meses: 121 } },
+      { tool: 'consultar_eventos_posicao', args: { apenas_pendentes: 'false' } },
+      { tool: 'consultar_eventos_posicao', args: { ticker: '' } },
+      { tool: 'consultar_historico_operacoes', args: { limite: 200 } },
+      { tool: 'simular_estrutura_opcoes', args: { base_ticker: 'PETR4' } },
+      {
+        tool: 'simular_estrutura_opcoes',
+        args: { base_ticker: 'PETR4', options_list: [] },
+      },
+      {
+        tool: 'simular_estrutura_opcoes',
+        args: { base_ticker: 'PETR4', options_list: ['invalid-leg'] },
+      },
+      {
+        tool: 'simular_estrutura_opcoes',
+        args: { base_ticker: 'PETR4', options_list: [{ ticker: 'PETRL380' }], asset_amount: -1 },
+      },
+    ];
+
+    for (const testCase of invalidCases) {
+      const result = await getTool(tools, testCase.tool).execute(testCase.args);
+      expect(result.isError).toBe(true);
+      expect(result.content).toHaveLength(1);
+      expect(result.content[0]).toMatchObject({ type: 'text' });
+      expect((result.content[0] as { text: string }).text).toMatch(/^Argumentos inválidos:/);
+    }
+
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('catches UpstreamClientError and unexpected errors with sanitized isError: true responses', async () => {
+    // 1. Missing/invalid account ID in consultar_alocacao_carteiras
+    for (const badAccounts of [[], { results: [] }, loadFixture('user-accounts.json')]) {
+      const { client, discovery } = createHarness((url) => {
+        switch (url.pathname) {
+          case '/api/wallet/wallet_allocations/':
+            return jsonResponse([]);
+          case '/api/allocation/external-wallets/':
+            return jsonResponse([]);
+          case '/api/user/accounts/':
+            return jsonResponse(badAccounts);
+          default:
+            return jsonResponse({}, 404);
+        }
+      });
+
+      const res = await getTool(
+        createFiaInvestTools(client, discovery),
+        'consultar_alocacao_carteiras',
+      ).execute({});
+      expect(res.isError).toBe(true);
+      expect((res.content[0] as { text: string }).text).toContain(
+        'No FIA Invest account found for wallet targets',
+      );
+    }
+
+    // 2. UpstreamClientError with secret material in message is sanitized
+    const { client: errClient, discovery: errDiscovery } = createHarness(() =>
+      jsonResponse({ detail: 'bad' }, 500),
+    );
+    vi.spyOn(errClient, 'get').mockRejectedValueOnce(
+      new UpstreamClientError({
+        message:
+          'Failed with Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig and password=supersecretvalue',
+        status: 502,
+        pluginSlug: 'fiainvest',
+        upstreamEndpoint: '/api/wallet/account_options_exercise/',
+      }),
+    );
+
+    const errTools = createFiaInvestTools(errClient, errDiscovery);
+    const errRes = await getTool(errTools, 'consultar_exercicio_opcoes').execute({});
+    expect(errRes.isError).toBe(true);
+    const errText = (errRes.content[0] as { text: string }).text;
+    expect(errText).not.toContain('eyJhbGciOiJIUzI1NiJ9');
+    expect(errText).not.toContain('supersecretvalue');
+    expect(errText).toContain('[REDACTED]');
+
+    // 3. Unexpected non-UpstreamClientError returns generic pt-BR error without leaking secrets
+    vi.spyOn(errClient, 'get').mockRejectedValueOnce(
+      new Error('Unexpected crash with password=raw-secret-123'),
+    );
+    const unexpectedRes = await getTool(errTools, 'consultar_exercicio_opcoes').execute({});
+    expect(unexpectedRes.isError).toBe(true);
+    expect(unexpectedRes.content).toEqual([
+      { type: 'text', text: 'Erro interno ao executar ferramenta FIA Invest.' },
+    ]);
+  });
+
+  it('keeps plugins/fiainvest/src/tools.ts free of node:*, process.env, Buffer, and /* v8 ignore */', () => {
+    const toolsPath = fileURLToPath(new URL('../src/tools.ts', import.meta.url));
+    const source = readFileSync(toolsPath, 'utf8');
+    expect(source).not.toMatch(/['"]node:[^'"]+['"]/);
+    expect(source).not.toMatch(/\bprocess\.env\b/);
+    expect(source).not.toMatch(/\bBuffer\b/);
+    expect(source).not.toMatch(/v8 ignore/);
+  });
+});

@@ -1,0 +1,25 @@
+{
+  "base_ticker": "PETR4",
+  "spot_price": 37.85,
+  "expiration_date": "2026-12-18",
+  "calls": [
+    {
+      "ticker": "PETRL380",
+      "strike": 38.0,
+      "delta": 0.48,
+      "bid": 1.12,
+      "ask": 1.15,
+      "iv": 0.34
+    }
+  ],
+  "puts": [
+    {
+      "ticker": "PETRX370",
+      "strike": 37.0,
+      "delta": -0.35,
+      "bid": 0.85,
+      "ask": 0.89,
+      "iv": 0.36
+    }
+  ]
+}

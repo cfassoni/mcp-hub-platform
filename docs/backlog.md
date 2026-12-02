@@ -180,7 +180,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | **TSK-04.1** (#44) | Resilient `FiaInvestClient` & Real JSON Fixtures | Standard | done | TSK-01.2 | Typed `fetch` client (`AbortSignal.timeout(30_000)`), JWT login, singleflight 401 refresh, sanitized `UpstreamClientError`, and offline DRF JSON fixtures in `plugins/fiainvest`; 100% coverage. |
 | **TSK-04.2** (#46) | Dynamic Wallet & Option Expiration Discovery | Standard | done | TSK-04.1 | Resolves friendly wallet names via `simplified_list` and nearest option expiration via `option_expiration_dates` with TTL cache and fail-closed `UpstreamClientError` in `plugins/fiainvest/src/discovery.ts`; 100% coverage. |
 | **TSK-04.3** (#48) | 8 Passive Context Resources (`fiainvest://*`) | Standard | done | TSK-04.1 | Exposes all 8 `fiainvest://*` passive MCP resources with `pt-BR` metadata and `application/json` pass-through fidelity in `plugins/fiainvest/src/resources.ts`; 100% coverage. |
-| **TSK-04.4** | 13 Operational & Analytical Tools (`pt-BR`) | Complex | todo | TSK-04.2 | Implements all 13 FIA Invest tools validated against real fixtures with 100% statement coverage. |
+| **TSK-04.4** (#50) | 13 Operational & Analytical Tools (`pt-BR`) | Complex | done | TSK-04.2 | Standalone spec at `docs/architecture/fiainvest-tools.md`; implements all 13 FIA Invest tools in `plugins/fiainvest/src/tools.ts` validated against 19 offline DRF fixtures with 100% statement coverage. |
 | **TSK-04.5** | 2 Guided Prompts (`rotina-diaria-fia`, `analise-cenario-vencimento`) | Standard | todo | TSK-04.4 | Exposes both guided workflows orchestrating the corresponding tools. |
 
 ### Micro-Spec: `TSK-04.1` (#44) — Resilient `FiaInvestClient` & Real JSON Fixtures

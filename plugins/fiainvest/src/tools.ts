@@ -1,0 +1,673 @@
+import {
+  UpstreamClientError,
+  sanitizeUpstreamText,
+  type JsonSchema,
+  type ToolDefinition,
+  type ToolInputSchema,
+  type ToolResult,
+} from '@mcphub/core';
+import {
+  FIAINVEST_PLUGIN_SLUG,
+  type FiaInvestClient,
+  type FiaInvestQueryParams,
+} from './client.js';
+import type { FiaInvestDiscovery } from './discovery.js';
+
+/** Canonical ordered list of the 13 operational & analytical FIA Invest MCP tool names. */
+export const FIAINVEST_TOOL_NAMES = [
+  'obter_acoes_a_realizar',
+  'consultar_notificacoes',
+  'consultar_honrar_puts',
+  'consultar_ranking_ia',
+  'consultar_sugestoes_aporte',
+  'consultar_monitor_opcoes',
+  'consultar_exercicio_opcoes',
+  'consultar_pnl_e_renda',
+  'calcular_hedge_beta',
+  'consultar_eventos_posicao',
+  'consultar_historico_operacoes',
+  'consultar_alocacao_carteiras',
+  'simular_estrutura_opcoes',
+] as const;
+
+/** Union of the 13 canonical FIA Invest MCP tool names. */
+export type FiaInvestToolName = (typeof FIAINVEST_TOOL_NAMES)[number];
+
+type PnlType = 'pnl' | 'renda' | 'ambos';
+type PnlGranularity = 'resumo' | 'diario' | 'mensal' | 'anual';
+
+interface ToolContext {
+  readonly client: FiaInvestClient;
+  readonly discovery: FiaInvestDiscovery;
+  readonly signal?: AbortSignal;
+}
+
+interface ToolSpec {
+  readonly name: FiaInvestToolName;
+  readonly title: string;
+  readonly description: string;
+  readonly inputSchema: ToolInputSchema;
+  readonly run: (ctx: ToolContext, args: Readonly<Record<string, unknown>>) => Promise<unknown>;
+}
+
+const WALLET_NAME_SCHEMA: JsonSchema = {
+  type: 'string',
+  minLength: 1,
+  description:
+    'Nome, código ou ID da carteira ativa. Se omitido, utiliza a primeira carteira ativa encontrada.',
+};
+
+const EXPIRATION_DATE_SCHEMA: JsonSchema = {
+  type: 'string',
+  pattern: '^\\d{4}-\\d{2}-\\d{2}$',
+  description:
+    'Data de vencimento no formato YYYY-MM-DD. Se omitida, resolve automaticamente o próximo vencimento oficial na B3.',
+};
+
+const PNL_ENDPOINTS: Readonly<
+  Record<PnlGranularity, { readonly pnl: string; readonly renda: string }>
+> = {
+  resumo: {
+    pnl: '/api/pnl/pnl_chart_data/',
+    renda: '/api/pnl/monthly_income_chart_data/',
+  },
+  diario: {
+    pnl: '/api/pnl/account_daily/',
+    renda: '/api/pnl/account_proportional_income/',
+  },
+  mensal: {
+    pnl: '/api/pnl/account_monthly/',
+    renda: '/api/pnl/account_monthly_income/',
+  },
+  anual: {
+    pnl: '/api/pnl/account_yearly/',
+    renda: '/api/pnl/account_monthly_income/',
+  },
+};
+
+function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validateField(key: string, schema: JsonSchema, value: unknown): string | null {
+  switch (schema.type) {
+    case 'boolean':
+      return typeof value === 'boolean' ? null : `campo "${key}" deve ser booleano`;
+    case 'integer':
+      return typeof value === 'number' &&
+        Number.isInteger(value) &&
+        (schema.minimum === undefined || value >= schema.minimum) &&
+        (schema.maximum === undefined || value <= schema.maximum)
+        ? null
+        : `campo "${key}" deve ser um inteiro válido`;
+    case 'number':
+      return typeof value === 'number' &&
+        Number.isFinite(value) &&
+        (schema.minimum === undefined || value >= schema.minimum)
+        ? null
+        : `campo "${key}" deve ser um número finito válido`;
+    case 'array':
+      return Array.isArray(value) && value.length > 0 && value.every(isPlainRecord)
+        ? null
+        : `campo "${key}" deve ser uma lista não vazia de objetos`;
+    default:
+      if (
+        typeof value !== 'string' ||
+        (schema.enum !== undefined && !schema.enum.includes(value)) ||
+        (schema.minLength !== undefined && value.trim().length < schema.minLength) ||
+        (schema.pattern !== undefined && !new RegExp(schema.pattern).test(value))
+      ) {
+        return `campo "${key}" inválido`;
+      }
+      return null;
+  }
+}
+
+function validateArgs(schema: ToolInputSchema, args: unknown): string | null {
+  if (!isPlainRecord(args)) {
+    return 'esperado objeto JSON';
+  }
+
+  const properties = schema.properties ?? {};
+  for (const key of Object.keys(args)) {
+    if (!Object.hasOwn(properties, key)) {
+      return `parâmetro inesperado "${key}"`;
+    }
+  }
+
+  for (const reqKey of schema.required ?? []) {
+    if (args[reqKey] === undefined) {
+      return `parâmetro obrigatório "${reqKey}" ausente`;
+    }
+  }
+
+  for (const [key, propSchema] of Object.entries(properties)) {
+    const value = args[key];
+    if (value !== undefined) {
+      const error = validateField(key, propSchema, value);
+      if (error !== null) {
+        return error;
+      }
+    }
+  }
+
+  return null;
+}
+
+function toPassThroughResult(payload: unknown): ToolResult {
+  return {
+    content: [{ type: 'text', text: JSON.stringify(payload) }],
+    structuredContent: isPlainRecord(payload) ? payload : { data: payload },
+  };
+}
+
+function toExecutionErrorResult(error: unknown): ToolResult {
+  const text =
+    error instanceof UpstreamClientError
+      ? sanitizeUpstreamText(error.message)
+      : 'Erro interno ao executar ferramenta FIA Invest.';
+  return {
+    content: [{ type: 'text', text }],
+    isError: true,
+  };
+}
+
+function extractFirstAccountId(payload: unknown): string | null {
+  const items = Array.isArray(payload)
+    ? payload
+    : isPlainRecord(payload) && Array.isArray(payload.results)
+      ? payload.results
+      : [];
+  const first = items[0];
+  return isPlainRecord(first) && typeof first.id === 'string' && first.id.length > 0
+    ? first.id
+    : null;
+}
+
+function optionalTrimmedString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value.trim() : undefined;
+}
+
+const TOOL_SPECS: readonly ToolSpec[] = [
+  {
+    name: 'obter_acoes_a_realizar',
+    title: 'Obter Ações a Realizar na Carteira',
+    description:
+      'Lista as ações recomendadas e pendências operacionais de uma carteira FIA Invest (aportes, vendas, travas ou ajustes).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        nome_carteira: WALLET_NAME_SCHEMA,
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    run: async ({ client, discovery, signal }, args) => {
+      const wallet = await discovery.resolveWallet(optionalTrimmedString(args.nome_carteira), {
+        signal,
+      });
+      return client.get(
+        `/api/wallet/wallets/${encodeURIComponent(wallet.id)}/actions/`,
+        undefined,
+        signal,
+      );
+    },
+  },
+  {
+    name: 'consultar_notificacoes',
+    title: 'Consultar Notificações e Alertas',
+    description:
+      'Consulta notificações e alertas da conta FIA Invest (delta hedge, percentil >= 80%, vencimentos de opções).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        apenas_nao_lidas: {
+          type: 'boolean',
+          default: true,
+          description: 'Quando verdadeiro, retorna apenas notificações não lidas.',
+        },
+        limite: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+          default: 10,
+          description: 'Quantidade máxima de notificações retornadas por página.',
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    run: ({ client, signal }, args) => {
+      const apenasNaoLidas = (args.apenas_nao_lidas as boolean | undefined) ?? true;
+      const limite = (args.limite as number | undefined) ?? 10;
+      const query: FiaInvestQueryParams = {
+        page_size: limite,
+        ...(apenasNaoLidas ? { type: 'unread' } : {}),
+      };
+      return client.get('/api/user/communications/', query, signal);
+    },
+  },
+  {
+    name: 'consultar_honrar_puts',
+    title: 'Consultar Capital para Honrar Puts',
+    description:
+      'Verifica a distribuição de capital e reservas necessárias para honrar puts vendidas em aberto na carteira.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        nome_carteira: WALLET_NAME_SCHEMA,
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    run: async ({ client, discovery, signal }, args) => {
+      const wallet = await discovery.resolveWallet(optionalTrimmedString(args.nome_carteira), {
+        signal,
+      });
+      return client.get(
+        `/api/wallet/wallets/${encodeURIComponent(wallet.id)}/put_honoring_capital_distribution/`,
+        undefined,
+        signal,
+      );
+    },
+  },
+  {
+    name: 'consultar_ranking_ia',
+    title: 'Consultar Ranking IA (Sharpe)',
+    description:
+      'Consulta o ranking preditivo Plurii IA (Sharpe) com filtros opcionais por índices (IDIV, IBOV, SMLL), market maker ou ticker.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        idiv: {
+          type: 'boolean',
+          description: 'Filtrar ativos pertencentes ao índice IDIV.',
+        },
+        market_maker: {
+          type: 'boolean',
+          description: 'Filtrar ativos com formador de mercado (market maker) em opções.',
+        },
+        ibov: {
+          type: 'boolean',
+          description: 'Filtrar ativos pertencentes ao índice IBOV.',
+        },
+        smll: {
+          type: 'boolean',
+          description: 'Filtrar ativos pertencentes ao índice SMLL.',
+        },
+        ticker: {
+          type: 'string',
+          minLength: 1,
+          description: 'Filtrar por código do ativo (ex.: PETR4).',
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    run: ({ client, signal }, args) => {
+      const ticker = optionalTrimmedString(args.ticker);
+      const query: FiaInvestQueryParams = {
+        ...(args.idiv !== undefined ? { idiv: args.idiv as boolean } : {}),
+        ...(args.market_maker !== undefined ? { market_maker: args.market_maker as boolean } : {}),
+        ...(args.ibov !== undefined ? { ibov: args.ibov as boolean } : {}),
+        ...(args.smll !== undefined ? { smll: args.smll as boolean } : {}),
+        ...(ticker !== undefined ? { ticker } : {}),
+      };
+      return client.get('/api/plurii_ia/ranking_ia_sharpe/', query, signal);
+    },
+  },
+  {
+    name: 'consultar_sugestoes_aporte',
+    title: 'Consultar Sugestões de Aporte IA',
+    description:
+      'Obtém a lista de sugestões de compra e alocação de aporte ranqueadas pela IA para uma carteira específica.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        nome_carteira: WALLET_NAME_SCHEMA,
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    run: async ({ client, discovery, signal }, args) => {
+      const wallet = await discovery.resolveWallet(optionalTrimmedString(args.nome_carteira), {
+        signal,
+      });
+      return client.get(
+        '/api/plurii_ia/ai_ranking_purchase_list/',
+        { wallet_id: wallet.id },
+        signal,
+      );
+    },
+  },
+  {
+    name: 'consultar_monitor_opcoes',
+    title: 'Consultar Monitor de Opções',
+    description:
+      'Consulta a grade de opções (calls e puts) de um ativo-objeto para uma data de vencimento e faixa de delta.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        base_ticker: {
+          type: 'string',
+          minLength: 1,
+          description: 'Código do ativo-objeto na B3 (ex.: PETR4, VALE3).',
+        },
+        expiration_date: EXPIRATION_DATE_SCHEMA,
+        lower_delta: {
+          type: 'number',
+          description: 'Limite inferior de delta para filtragem das séries.',
+        },
+        upper_delta: {
+          type: 'number',
+          description: 'Limite superior de delta para filtragem das séries.',
+        },
+      },
+      required: ['base_ticker'],
+      additionalProperties: false,
+    },
+    run: async ({ client, discovery, signal }, args) => {
+      const expirationDate =
+        (args.expiration_date as string | undefined) ??
+        (await discovery.resolveNearestExpirationDate(undefined, { signal }));
+      const query: FiaInvestQueryParams = {
+        base_ticker: (args.base_ticker as string).trim(),
+        expiration_date: expirationDate,
+        ...(args.lower_delta !== undefined ? { lower_delta: args.lower_delta as number } : {}),
+        ...(args.upper_delta !== undefined ? { upper_delta: args.upper_delta as number } : {}),
+      };
+      return client.get('/api/options_income/options_monitor_builder/', query, signal);
+    },
+  },
+  {
+    name: 'consultar_exercicio_opcoes',
+    title: 'Consultar Exercício de Opções',
+    description:
+      'Consulta as posições de opções sujeitas a exercício ou monitoramento de vencimento na conta.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      required: [],
+      additionalProperties: false,
+    },
+    run: ({ client, signal }) =>
+      client.get('/api/wallet/account_options_exercise/', undefined, signal),
+  },
+  {
+    name: 'consultar_pnl_e_renda',
+    title: 'Consultar PnL e Renda da Conta',
+    description:
+      'Consulta lucros/perdas (PnL) e geração de renda da conta na granularidade e janela de meses especificadas.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tipo: {
+          type: 'string',
+          enum: ['pnl', 'renda', 'ambos'],
+          default: 'ambos',
+          description: "Tipo de métrica desejada: 'pnl', 'renda' ou 'ambos'.",
+        },
+        granularidade: {
+          type: 'string',
+          enum: ['resumo', 'diario', 'mensal', 'anual'],
+          default: 'resumo',
+          description: "Granularidade da série: 'resumo', 'diario', 'mensal' ou 'anual'.",
+        },
+        meses: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 120,
+          default: 6,
+          description: 'Janela de histórico em meses.',
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    run: async ({ client, signal }, args) => {
+      const tipo = (args.tipo as PnlType | undefined) ?? 'ambos';
+      const granularidade = (args.granularidade as PnlGranularity | undefined) ?? 'resumo';
+      const meses = (args.meses as number | undefined) ?? 6;
+      const endpoints = PNL_ENDPOINTS[granularidade];
+      const query: FiaInvestQueryParams = { months: meses };
+
+      if (tipo === 'pnl') {
+        return client.get(endpoints.pnl, query, signal);
+      }
+      if (tipo === 'renda') {
+        return client.get(endpoints.renda, query, signal);
+      }
+
+      const [pnl, renda] = await Promise.all([
+        client.get(endpoints.pnl, query, signal),
+        client.get(endpoints.renda, query, signal),
+      ]);
+      return { tipo, granularidade, meses, pnl, renda };
+    },
+  },
+  {
+    name: 'calcular_hedge_beta',
+    title: 'Calcular Delta Financeiro e Hedge Beta',
+    description:
+      'Obtém o delta financeiro da carteira e os ativos elegíveis sem opções para análise e cálculo de hedge beta.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        nome_carteira: WALLET_NAME_SCHEMA,
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    run: async ({ client, discovery, signal }, args) => {
+      const wallet = await discovery.resolveWallet(optionalTrimmedString(args.nome_carteira), {
+        signal,
+      });
+      const encodedId = encodeURIComponent(wallet.id);
+      const [financial_delta, non_option_tickers] = await Promise.all([
+        client.get(`/api/wallet/wallets/${encodedId}/financial_delta/`, undefined, signal),
+        client.get(
+          `/api/wallet/wallets/${encodedId}/get_wallet_non_option_tickers/`,
+          undefined,
+          signal,
+        ),
+      ]);
+      return {
+        wallet_id: wallet.id,
+        wallet_name: wallet.name,
+        financial_delta,
+        non_option_tickers,
+      };
+    },
+  },
+  {
+    name: 'consultar_eventos_posicao',
+    title: 'Consultar Eventos e Proventos de Posição',
+    description:
+      'Consulta eventos corporativos, dividendos, JCP e proventos das posições em custódia, com filtros opcionais por ticker e pendência.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ticker: {
+          type: 'string',
+          minLength: 1,
+          description: 'Filtrar eventos por código do ativo (ex.: BBAS3).',
+        },
+        apenas_pendentes: {
+          type: 'boolean',
+          default: false,
+          description:
+            'Quando verdadeiro, filtra apenas eventos pendentes de pagamento/liquidação.',
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    run: ({ client, signal }, args) => {
+      const ticker = optionalTrimmedString(args.ticker);
+      const query: FiaInvestQueryParams = {
+        ...(ticker !== undefined ? { ticker } : {}),
+        ...(args.apenas_pendentes === true ? { status: 'pending' } : {}),
+      };
+      return client.get('/api/wallet/position_events/', query, signal);
+    },
+  },
+  {
+    name: 'consultar_historico_operacoes',
+    title: 'Consultar Histórico de Operações',
+    description:
+      'Consulta o histórico de operações de compra e venda de ações registradas na conta.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ticker: {
+          type: 'string',
+          minLength: 1,
+          description: 'Filtrar operações por código do ativo (ex.: ITUB4).',
+        },
+        limite: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+          default: 20,
+          description: 'Quantidade máxima de operações retornadas por página.',
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    run: ({ client, signal }, args) => {
+      const limite = (args.limite as number | undefined) ?? 20;
+      const ticker = optionalTrimmedString(args.ticker);
+      const query: FiaInvestQueryParams = {
+        page_size: limite,
+        ...(ticker !== undefined ? { ticker } : {}),
+      };
+      return client.get('/api/wallet/stock_operations/', query, signal);
+    },
+  },
+  {
+    name: 'consultar_alocacao_carteiras',
+    title: 'Consultar Alocação e Metas das Carteiras',
+    description:
+      'Consulta a alocação atual das carteiras internas, carteiras externas e metas de alocação configuradas na conta.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      required: [],
+      additionalProperties: false,
+    },
+    run: async ({ client, signal }) => {
+      const [wallet_allocations, external_wallets, accounts] = await Promise.all([
+        client.get('/api/wallet/wallet_allocations/', undefined, signal),
+        client.get('/api/allocation/external-wallets/', undefined, signal),
+        client.get('/api/user/accounts/', undefined, signal),
+      ]);
+
+      const accountId = extractFirstAccountId(accounts);
+      if (accountId === null) {
+        throw new UpstreamClientError({
+          message: 'No FIA Invest account found for wallet targets',
+          status: 404,
+          pluginSlug: FIAINVEST_PLUGIN_SLUG,
+          upstreamEndpoint: '/api/user/accounts/',
+          retryable: false,
+        });
+      }
+
+      const wallet_targets = await client.get(
+        `/api/user/accounts/${encodeURIComponent(accountId)}/wallet_targets/`,
+        undefined,
+        signal,
+      );
+      return {
+        wallet_allocations,
+        external_wallets,
+        account_id: accountId,
+        wallet_targets,
+      };
+    },
+  },
+  {
+    name: 'simular_estrutura_opcoes',
+    title: 'Simular Estrutura de Opções',
+    description:
+      'Simula uma estrutura ou trava de opções (payoff, gregas e risco/retorno) sem executar ordens reais.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        base_ticker: {
+          type: 'string',
+          minLength: 1,
+          description: 'Código do ativo-objeto na B3 (ex.: PETR4).',
+        },
+        options_list: {
+          type: 'array',
+          items: { type: 'object' },
+          description: 'Lista de pernas da estrutura de opções a simular.',
+        },
+        expiration_date: EXPIRATION_DATE_SCHEMA,
+        asset_amount: {
+          type: 'number',
+          minimum: 0,
+          description: 'Quantidade do ativo-objeto em custódia vinculada à estrutura.',
+        },
+      },
+      required: ['base_ticker', 'options_list'],
+      additionalProperties: false,
+    },
+    run: async ({ client, discovery, signal }, args) => {
+      const expirationDate =
+        (args.expiration_date as string | undefined) ??
+        (await discovery.resolveNearestExpirationDate(undefined, { signal }));
+      const body = {
+        base_ticker: (args.base_ticker as string).trim(),
+        expiration_date: expirationDate,
+        options_list: args.options_list,
+        ...(args.asset_amount !== undefined ? { asset_amount: args.asset_amount as number } : {}),
+      };
+      return client.post('/api/options_income/option_strategy_builder/', body, signal);
+    },
+  },
+];
+
+/**
+ * Creates the 13 operational and analytical `pt-BR` MCP {@link ToolDefinition}
+ * handlers for `@mcphub/plugin-fiainvest` with strict runtime validation,
+ * dynamic discovery, pass-through upstream fidelity, and sanitized error boundaries.
+ */
+export function createFiaInvestTools(
+  client: FiaInvestClient,
+  discovery: FiaInvestDiscovery,
+  signal?: AbortSignal,
+): readonly ToolDefinition[] {
+  const ctx: ToolContext = { client, discovery, ...(signal !== undefined ? { signal } : {}) };
+
+  return TOOL_SPECS.map((spec) => ({
+    name: spec.name,
+    title: spec.title,
+    description: spec.description,
+    inputSchema: spec.inputSchema,
+    annotations: {
+      title: spec.title,
+      readOnlyHint: true,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    execute: async (args: Readonly<Record<string, unknown>>) => {
+      const validationError = validateArgs(spec.inputSchema, args);
+      if (validationError !== null) {
+        return {
+          content: [{ type: 'text', text: `Argumentos inválidos: ${validationError}` }],
+          isError: true,
+        };
+      }
+
+      try {
+        const payload = await spec.run(ctx, args);
+        return toPassThroughResult(payload);
+      } catch (error) {
+        return toExecutionErrorResult(error);
+      }
+    },
+  }));
+}

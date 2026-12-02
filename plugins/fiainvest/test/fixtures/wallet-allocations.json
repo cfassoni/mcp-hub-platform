@@ -1,0 +1,16 @@
+[
+  {
+    "wallet_id": "201a2745-be0d-4c73-9a86-6c1468aa2a80",
+    "wallet_name": "BTG Ações",
+    "current_pct": 58.5,
+    "target_pct": 60.0,
+    "total_value": 117000.0
+  },
+  {
+    "wallet_id": "2bdb4b9d-ec6a-4faf-8863-4d76e484612d",
+    "wallet_name": "BTG Caixa",
+    "current_pct": 26.5,
+    "target_pct": 25.0,
+    "total_value": 53000.0
+  }
+]

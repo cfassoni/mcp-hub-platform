@@ -1,0 +1,23 @@
+{
+  "count": 2,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": "op-001",
+      "ticker": "ITUB4",
+      "side": "BUY",
+      "quantity": 200,
+      "price": 34.5,
+      "executed_at": "2026-11-20T14:30:00Z"
+    },
+    {
+      "id": "op-002",
+      "ticker": "ITUB4",
+      "side": "SELL",
+      "quantity": 100,
+      "price": 36.1,
+      "executed_at": "2026-11-28T16:10:00Z"
+    }
+  ]
+}

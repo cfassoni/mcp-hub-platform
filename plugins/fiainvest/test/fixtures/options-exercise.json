@@ -1,0 +1,12 @@
+[
+  {
+    "option_ticker": "PETRL380",
+    "base_ticker": "PETR4",
+    "option_type": "CALL",
+    "strike": 38.0,
+    "spot_price": 38.45,
+    "quantity": -500,
+    "expiration_date": "2026-12-18",
+    "in_the_money": true
+  }
+]
