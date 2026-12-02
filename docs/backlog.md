@@ -178,7 +178,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | ID | Task | Tier | Status | Dependencies | Acceptance Criteria (DoD) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **TSK-04.1** (#44) | Resilient `FiaInvestClient` & Real JSON Fixtures | Standard | done | TSK-01.2 | Typed `fetch` client (`AbortSignal.timeout(30_000)`), JWT login, singleflight 401 refresh, sanitized `UpstreamClientError`, and offline DRF JSON fixtures in `plugins/fiainvest`; 100% coverage. |
-| **TSK-04.2** | Dynamic Wallet & Option Expiration Discovery | Standard | todo | TSK-04.1 | Resolves friendly wallet names via `simplified_list` and nearest option expiration via `option_expiration_dates` (no guessing). |
+| **TSK-04.2** (#46) | Dynamic Wallet & Option Expiration Discovery | Standard | done | TSK-04.1 | Resolves friendly wallet names via `simplified_list` and nearest option expiration via `option_expiration_dates` with TTL cache and fail-closed `UpstreamClientError` in `plugins/fiainvest/src/discovery.ts`; 100% coverage. |
 | **TSK-04.3** | 8 Passive Context Resources (`fiainvest://*`) | Standard | todo | TSK-04.1 | Exposes all 8 `fiainvest://` resources with pass-through fidelity and 100% statement coverage. |
 | **TSK-04.4** | 13 Operational & Analytical Tools (`pt-BR`) | Complex | todo | TSK-04.2 | Implements all 13 FIA Invest tools validated against real fixtures with 100% statement coverage. |
 | **TSK-04.5** | 2 Guided Prompts (`rotina-diaria-fia`, `analise-cenario-vencimento`) | Standard | todo | TSK-04.4 | Exposes both guided workflows orchestrating the corresponding tools. |
@@ -200,6 +200,23 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
    - Offline JSON fixtures under `plugins/fiainvest/test/fixtures/` match authentic DRF schemas with synthetic/anonymized values only (zero real PII/credentials).
 4. **Verification Criteria:**
    - Pre-implementation red test (`plugins/fiainvest/test/client.test.ts`) fails reproducibly; post-implementation `npm run build`, `npm run gate` (100% V8 coverage on `plugins/fiainvest/src/**`), and `npm audit --audit-level=high` exit `0`.
+
+### Micro-Spec: `TSK-04.2` (#46) — Dynamic Wallet & Option Expiration Discovery
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* Pure Web-Standards dynamic discovery module (`plugins/fiainvest/src/discovery.ts`, re-exported from `plugins/fiainvest/src/index.ts`) with TTL-cached `GET /api/wallet/wallets/simplified_list/` wallet resolution and `GET /api/options_income/option_expiration_dates/` nearest-expiration resolution, plus offline JSON fixtures (`simplified-list.json`, `option-expiration-dates.json`).
+   - *Non-Scope:* 8 passive `fiainvest://*` resources (`TSK-04.3`), 13 operational/analytical tools (`TSK-04.4`), and 2 guided prompts (`TSK-04.5`).
+2. **Input/Output Contract:**
+   - `createFiaInvestDiscovery(client, options?)` accepts `{ cacheTtlMs?, now? }` and exposes:
+     - `listWallets(options?)`: fetches/caches `SimplifiedWallet[]` from `GET /api/wallet/wallets/simplified_list/` (optional `walletType`, `forceRefresh`, `signal`).
+     - `resolveWallet(nameOrId?, options?)`: resolves an `active` wallet by exact `id`, accent/case-insensitive `name`/`code`, or unique `name` substring; when `nameOrId` is omitted, returns the first active wallet.
+     - `listOptionExpirationDates(options?)`: fetches/caches sorted `YYYY-MM-DD` dates from `GET /api/options_income/option_expiration_dates/`.
+     - `resolveNearestExpirationDate(referenceDate?, options?)`: returns the earliest `YYYY-MM-DD` expiration `>= referenceDate` (default today UTC `YYYY-MM-DD`).
+3. **Invariants & Failure Modes:**
+   - Zero static date/UUID guessing: missing/unknown/ambiguous wallets and missing upcoming expiration dates fail closed with sanitized `UpstreamClientError` (`pluginSlug: 'fiainvest'`).
+   - Zero `node:*`, zero `process.env`, zero `Buffer`, zero `/* v8 ignore */` in `plugins/fiainvest/src/discovery.ts`.
+4. **Verification Criteria:**
+   - Pre-implementation red test (`plugins/fiainvest/test/discovery.test.ts`) fails reproducibly; post-implementation `npm run build`, `npm run gate` (100% V8 coverage on `plugins/fiainvest/src/**`), and `npm audit --audit-level=high` exit `0`.
 
 ---
 

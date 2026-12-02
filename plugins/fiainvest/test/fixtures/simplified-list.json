@@ -1,0 +1,56 @@
+[
+  {
+    "id": "201a2745-be0d-4c73-9a86-6c1468aa2a80",
+    "name": "BTG Ações",
+    "code": "BTG_ACOES",
+    "percentage_targeted": "60.00",
+    "is_active": true,
+    "wallet_automation_algorithm": "ciclo_premios",
+    "wallet_details": {
+      "wallet_type": "stocks"
+    },
+    "wallet_parameters": null,
+    "wallet_actions": null,
+    "account": "1001"
+  },
+  {
+    "id": "2bdb4b9d-ec6a-4faf-8863-4d76e484612d",
+    "name": "BTG Caixa",
+    "code": "BTG_CAIXA",
+    "percentage_targeted": "25.00",
+    "is_active": true,
+    "wallet_automation_algorithm": "caixa",
+    "wallet_details": {
+      "wallet_type": "cash"
+    },
+    "wallet_parameters": null,
+    "wallet_actions": null,
+    "account": "1001"
+  },
+  {
+    "id": "61707c0c-4a3c-4bdd-8e0c-57e709c7d052",
+    "name": "XP Dividendos",
+    "code": "XP_DIV",
+    "percentage_targeted": "15.00",
+    "is_active": true,
+    "wallet_automation_algorithm": "dividendos",
+    "wallet_details": {
+      "wallet_type": "stocks"
+    },
+    "wallet_parameters": null,
+    "wallet_actions": null,
+    "account": "1001"
+  },
+  {
+    "id": "99999999-0000-4000-8000-000000000000",
+    "name": "Carteira Antiga",
+    "code": "OLD_WALLET",
+    "percentage_targeted": "0.00",
+    "is_active": false,
+    "wallet_automation_algorithm": "none",
+    "wallet_details": {},
+    "wallet_parameters": null,
+    "wallet_actions": null,
+    "account": "1001"
+  }
+]
