@@ -1,0 +1,24 @@
+{
+  "id": "usr_synthetic_001",
+  "email": "investor@example.com",
+  "first_name": "Investor",
+  "last_name": "Demo",
+  "is_active": true,
+  "password_recently_reset": false,
+  "is_staff": false,
+  "fcm_registration_token": null,
+  "accounts": [
+    {
+      "id": 1001,
+      "created": "2025-01-01T00:00:00Z",
+      "updated": "2026-11-30T12:00:00Z",
+      "user": "usr_synthetic_001",
+      "account_number": "000000-0",
+      "metatrader_last_connection_date": "2026-11-30T12:00:00Z",
+      "metatrader_connection_status": "connected",
+      "last_operations_sync_date": "2026-11-30T12:00:00Z"
+    }
+  ],
+  "original_email": "investor@example.com",
+  "email_notifications_enabled": true
+}

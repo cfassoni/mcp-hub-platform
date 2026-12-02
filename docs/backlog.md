@@ -177,11 +177,29 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 
 | ID | Task | Tier | Status | Dependencies | Acceptance Criteria (DoD) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **TSK-04.1** | Resilient `FiaInvestClient` & Real JSON Fixtures | Standard | todo | TSK-01.2 | Typed `fetch` client (`AbortSignal.timeout(30_000)`), JWT login, transparent 401 refresh, sanitized `UpstreamClientError`, offline JSON fixtures. |
+| **TSK-04.1** (#44) | Resilient `FiaInvestClient` & Real JSON Fixtures | Standard | done | TSK-01.2 | Typed `fetch` client (`AbortSignal.timeout(30_000)`), JWT login, singleflight 401 refresh, sanitized `UpstreamClientError`, and offline DRF JSON fixtures in `plugins/fiainvest`; 100% coverage. |
 | **TSK-04.2** | Dynamic Wallet & Option Expiration Discovery | Standard | todo | TSK-04.1 | Resolves friendly wallet names via `simplified_list` and nearest option expiration via `option_expiration_dates` (no guessing). |
 | **TSK-04.3** | 8 Passive Context Resources (`fiainvest://*`) | Standard | todo | TSK-04.1 | Exposes all 8 `fiainvest://` resources with pass-through fidelity and 100% statement coverage. |
 | **TSK-04.4** | 13 Operational & Analytical Tools (`pt-BR`) | Complex | todo | TSK-04.2 | Implements all 13 FIA Invest tools validated against real fixtures with 100% statement coverage. |
 | **TSK-04.5** | 2 Guided Prompts (`rotina-diaria-fia`, `analise-cenario-vencimento`) | Standard | todo | TSK-04.4 | Exposes both guided workflows orchestrating the corresponding tools. |
+
+### Micro-Spec: `TSK-04.1` (#44) — Resilient `FiaInvestClient` & Real JSON Fixtures
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* New workspace package `plugins/fiainvest` (`@mcphub/plugin-fiainvest`) with pure Web-Standards typed `FiaInvestClient` (`plugins/fiainvest/src/client.ts`), barrel exports (`plugins/fiainvest/src/index.ts`), root `package.json` `build` script wiring, and authentic offline DRF JSON fixtures under `plugins/fiainvest/test/fixtures/`.
+   - *Non-Scope:* Wallet/option expiration discovery helpers (`TSK-04.2`), 8 passive `fiainvest://*` resources (`TSK-04.3`), 13 MCP tools (`TSK-04.4`), 2 guided prompts (`TSK-04.5`), and gateway plugin registration.
+2. **Input/Output Contract:**
+   - `createFiaInvestClient(options?)` configures `baseUrl` (default `https://fiainvest.com`, HTTPS-only), `fetchFn` (default `globalThis.fetch`), `timeoutMs` (minimum `30_000`, default `30_000`), initial `tokens` (`{ access, refresh }`), and `onTokensRefreshed(tokens)` callback.
+   - `login(email, password, signal?)` calls `POST /api/auth/login/` and returns authentic `FiaInvestLoginResponse` (`access`, `refresh`, `user`).
+   - `refreshAccessToken(refreshToken?, signal?)` calls `POST /api/auth/token/refresh/` (singleflight coalescing concurrent refreshes) and returns `{ access, refresh? }`.
+   - `get<T>(path, query?, signal?)` and `post<T>(path, body?, signal?)` execute authenticated Bearer requests, transparently refresh + retry once on HTTP `401` (calling `onTokensRefreshed` if provided), and pass through upstream JSON untouched.
+3. **Invariants & Failure Modes:**
+   - Zero `node:*`, zero `process.env`, zero `Buffer`, zero `/* v8 ignore */` in `plugins/fiainvest/src/`.
+   - Enforces `AbortSignal.timeout(timeoutMs)` (with `timeoutMs >= 30_000`) composed with optional caller `signal` via `AbortSignal.any`.
+   - HTTP errors, network/timeout failures, and invalid JSON wrap into `UpstreamClientError` (`pluginSlug: 'fiainvest'`, `sanitizeUpstreamText`-scrubbed body/message, never leaking JWTs, passwords, or headers); `408`/`429`/`5xx`/network timeouts mark `retryable: true`.
+   - Offline JSON fixtures under `plugins/fiainvest/test/fixtures/` match authentic DRF schemas with synthetic/anonymized values only (zero real PII/credentials).
+4. **Verification Criteria:**
+   - Pre-implementation red test (`plugins/fiainvest/test/client.test.ts`) fails reproducibly; post-implementation `npm run build`, `npm run gate` (100% V8 coverage on `plugins/fiainvest/src/**`), and `npm audit --audit-level=high` exit `0`.
 
 ---
 
