@@ -151,7 +151,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **TSK-03.1** (#38) | Multi-Tenant Slug Router (`/:slug/mcp`) | Standard | done | TSK-01.2 | Dynamic Hono `PluginRegistry` and `/:slug/mcp` router (`apps/mcp-gateway/src/mcp/slug-router.ts`) dispatching `GET`/`POST`/`DELETE` to registered `IMcpPlugin` instances by slug; 100% coverage. |
 | **TSK-03.2** (#40) | Official Streamable HTTP Transport (`MCP 2026-07-28`) | Complex | done | TSK-03.1 | Standalone spec at `docs/architecture/streamable-http-transport.md`; bidirectional Streamable HTTP MCP transport with SEP-973 metadata in `apps/mcp-gateway/src/mcp/streamable-http.ts`; zero legacy SSE endpoints; 100% coverage. |
-| **TSK-03.3** | Auth Middleware & Decrypted Session Injection | Complex | todo | TSK-02.6, TSK-03.1 | Validates Bearer token, updates `last_activity_at`, decrypts tenant credentials, injects scoped plugin context. |
+| **TSK-03.3** (#42) | Auth Middleware & Decrypted Session Injection | Complex | done | TSK-02.6, TSK-03.1 | Standalone spec at `docs/architecture/mcp-auth-session-injection.md`; validates Bearer token, enforces cross-plugin isolation, updates `last_activity_at`, decrypts tenant credentials (`AES-256-GCM`), and injects scoped `PluginExecutionContext` in `apps/mcp-gateway/src/mcp/auth-context.ts`; 100% coverage. |
 
 ### Micro-Spec: `TSK-03.1` (#38) — Multi-Tenant Slug Router (`/:slug/mcp`)
 

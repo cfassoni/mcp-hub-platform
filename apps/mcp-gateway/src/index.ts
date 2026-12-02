@@ -1,6 +1,7 @@
 import { createHealthPayload, type IMcpPlugin, type IStorageDriver } from '@mcphub/core';
 import { Hono } from 'hono';
 import type { GatewayConfig } from './config.js';
+import { createMcpExecutionContextResolver } from './mcp/auth-context.js';
 import {
   createPluginRegistry,
   isPluginRegistry,
@@ -151,14 +152,31 @@ export function createApp(options?: GatewayAppOptions): Hono {
         : createPluginRegistry(options.plugins)
       : createPluginRegistry();
 
+  const streamableHttpEnabled =
+    (options?.streamableHttp !== undefined && options.streamableHttp !== false) ||
+    options?.resolveExecutionContext !== undefined;
+
+  const resolvedExecutionContext =
+    options?.resolveExecutionContext ??
+    (streamableHttpEnabled &&
+    options?.storage !== undefined &&
+    encryptionMasterKey !== undefined &&
+    appBaseUrl !== undefined
+      ? createMcpExecutionContextResolver({
+          appBaseUrl,
+          storage: options.storage,
+          encryptionMasterKey,
+          ...scopeOptions,
+        })
+      : undefined);
+
   const dispatch =
     options?.mcpDispatch ??
-    ((options?.streamableHttp !== undefined && options.streamableHttp !== false) ||
-    options?.resolveExecutionContext !== undefined
+    (streamableHttpEnabled
       ? createStreamableHttpHandler({
-          ...(typeof options.streamableHttp === 'object' ? options.streamableHttp : {}),
-          ...(options.resolveExecutionContext !== undefined
-            ? { resolveExecutionContext: options.resolveExecutionContext }
+          ...(typeof options?.streamableHttp === 'object' ? options.streamableHttp : {}),
+          ...(resolvedExecutionContext !== undefined
+            ? { resolveExecutionContext: resolvedExecutionContext }
             : {}),
         })
       : undefined);
@@ -389,3 +407,6 @@ export type {
   ResolveExecutionContextFn,
   StreamableHttpOptions,
 } from './mcp/streamable-http.js';
+
+export { McpAuthError, createMcpExecutionContextResolver } from './mcp/auth-context.js';
+export type { McpAuthContextOptions, McpAuthErrorCode } from './mcp/auth-context.js';

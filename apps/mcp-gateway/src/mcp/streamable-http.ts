@@ -1,4 +1,5 @@
 import { sanitizeUpstreamText, type PluginExecutionContext, type ToolResult } from '@mcphub/core';
+import { McpAuthError } from './auth-context.js';
 import type { McpPluginDispatchContext, McpPluginDispatchHandler } from './slug-router.js';
 
 export const DEFAULT_MCP_PROTOCOL_VERSION = '2026-07-28' as const;
@@ -630,7 +631,15 @@ export function createStreamableHttpHandler(
       return headerError;
     }
 
-    const execCtx = await resolveExecutionContext(dispatchCtx);
+    let execCtx: PluginExecutionContext;
+    try {
+      execCtx = await resolveExecutionContext(dispatchCtx);
+    } catch (error) {
+      if (error instanceof McpAuthError) {
+        return error.response;
+      }
+      throw error;
+    }
 
     if (request.method === 'DELETE') {
       const sessionResult = requireValidSession(request, sessionStore, slug, execCtx.userId);
