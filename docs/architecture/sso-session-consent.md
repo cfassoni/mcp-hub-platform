@@ -246,7 +246,7 @@ Every HTML response (`GET /oauth/authorize`, error re-renders) and every `POST /
 | `Cache-Control` | `no-store` |
 | `Pragma` | `no-cache` |
 | `X-Frame-Options` | `DENY` |
-| `Content-Security-Policy` | `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'` |
+| `Content-Security-Policy` | `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'` |
 | `X-Content-Type-Options` | `nosniff` |
 | `Referrer-Policy` | `no-referrer` |
 
