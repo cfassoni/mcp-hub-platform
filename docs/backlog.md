@@ -262,7 +262,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **TSK-05.1** (#54) | Hub Landing Page & Connector Catalog | Standard | done | TSK-01.1 | Responsive portal presenting the platform and active connectors (`pt-BR` user-facing copy). |
 | **TSK-05.2** (#56) | Onboarding Card & Client Connection Snippets | Trivial | done | TSK-05.1 | Direct MCP URL + setup snippets for Claude Desktop, Claude Web, ChatGPT, Cursor. Copy is click-to-select (`user-select: all`) because the portal CSP forbids scripts. |
-| **TSK-05.3** | Responsive Authorization & Consent UI | Standard | todo | TSK-02.7 | Clean upstream login and 1-click agent authorization views. |
+| **TSK-05.3** (#58) | Responsive Authorization & Consent UI | Standard | done | TSK-02.7 | Clean upstream login and 1-click agent authorization views. |
 
 ### Micro-Spec: `TSK-05.1` (#54) — Hub Landing Page & Connector Catalog
 
@@ -278,6 +278,15 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
    - Never derives public URLs from untrusted `Host` or `X-Forwarded-*` headers; rejects non-HTTPS `appBaseUrl` when provided; escapes all HTML-interpolated metadata against XSS.
 4. **Verification Criteria:**
    - Pre-implementation red test (`apps/hub-web/test/hub-web.test.ts`) fails reproducibly; post-implementation `npm run build`, `npm run gate` (100% V8 statement coverage on `apps/hub-web/src/catalog.ts` and critical flow tests), and `npm audit --audit-level=high` exit `0`.
+
+### Micro-Spec: `TSK-05.3` (#58) — Responsive Authorization & Consent UI
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* Refine `PORTAL_STYLES`/markup in `apps/mcp-gateway/src/oauth/consent-ui.ts` for mobile-first responsive login and 1-click consent views: `@media (max-width: 480px)` stacked full-width actions, `min-height: 44px` tap targets, `16px` inputs (no iOS zoom), `:focus-visible` rings, `color-scheme` light/dark via `prefers-color-scheme`, "MCP Hub" brand header, `autocomplete="username"` for email/text login fields.
+   - *Non-Scope:* Routes, CSRF, cookies, form field names/actions, CSP/headers, client-side JS.
+2. **Input/Output Contract:** `renderLoginPage` / `renderConsentPage` signatures and form contracts unchanged; output HTML gains the responsive CSS and brand header.
+3. **Invariants & Failure Modes:** All dynamic strings stay HTML-escaped; CSP unchanged (`style-src 'unsafe-inline'`, no scripts); zero `/* v8 ignore */`.
+4. **Verification Criteria:** Red test in `apps/mcp-gateway/test/consent-ui-responsive.test.ts` fails pre-change; `npm run gate` and `npm audit --audit-level=high` exit `0`.
 
 ---
 
