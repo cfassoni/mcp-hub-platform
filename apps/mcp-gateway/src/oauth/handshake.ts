@@ -141,7 +141,11 @@ function tryResolveResourcePluginSlug(
   normalizedBaseUrl: string,
   defaultPluginSlug?: string,
 ): ResourceResolutionResult {
-  if (resourceParam === undefined) {
+  if (
+    resourceParam === undefined ||
+    (defaultPluginSlug !== undefined &&
+      (resourceParam === normalizedBaseUrl || resourceParam === `${normalizedBaseUrl}/`))
+  ) {
     if (defaultPluginSlug !== undefined) {
       return {
         ok: true,
@@ -895,7 +899,11 @@ export function registerOAuthHandshakeRoutes(
 
       const resourceParam = params.get('resource');
       if (resourceParam !== null) {
-        const resourceResult = tryResolveResourcePluginSlug(resourceParam, normalizedBaseUrl);
+        const resourceResult = tryResolveResourcePluginSlug(
+          resourceParam,
+          normalizedBaseUrl,
+          defaultPluginSlug,
+        );
         if (!resourceResult.ok || resourceResult.target.pluginSlug !== consumed.pluginSlug) {
           return tokenError(
             c,
