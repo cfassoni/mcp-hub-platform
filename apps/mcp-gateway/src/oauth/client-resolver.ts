@@ -15,6 +15,59 @@ const MAX_CLIENT_ID_LENGTH = 2048;
 const MAX_REDIRECT_URI_LENGTH = 2048;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const LOOPBACK_HOSTS = new Set<string>(['127.0.0.1', 'localhost', '[::1]']);
+
+function parseUrlOrNull(value: string): URL | null {
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
+
+function isLoopbackEphemeralMatch(registeredUri: string, incomingUrl: URL): boolean {
+  const registeredUrl = parseUrlOrNull(registeredUri);
+  if (
+    registeredUrl === null ||
+    registeredUrl.protocol !== 'http:' ||
+    registeredUrl.port !== '' ||
+    !LOOPBACK_HOSTS.has(registeredUrl.hostname)
+  ) {
+    return false;
+  }
+
+  return (
+    incomingUrl.hostname === registeredUrl.hostname &&
+    incomingUrl.pathname === registeredUrl.pathname &&
+    incomingUrl.search === registeredUrl.search
+  );
+}
+
+/**
+ * Matches an incoming `redirect_uri` against registered URIs by exact equality,
+ * or per RFC 8252 Section 7.3 when a registered loopback `http:` URI omits a port.
+ */
+function matchesRegisteredRedirectUri(
+  registeredUris: readonly string[],
+  incomingRedirectUri: string,
+): boolean {
+  if (registeredUris.includes(incomingRedirectUri)) {
+    return true;
+  }
+
+  const incomingUrl = parseUrlOrNull(incomingRedirectUri);
+  if (
+    incomingUrl === null ||
+    incomingUrl.protocol !== 'http:' ||
+    !LOOPBACK_HOSTS.has(incomingUrl.hostname) ||
+    incomingUrl.port === '' ||
+    incomingUrl.port === '0'
+  ) {
+    return false;
+  }
+
+  return registeredUris.some((registered) => isLoopbackEphemeralMatch(registered, incomingUrl));
+}
 
 /** Discriminated error codes emitted during Universal Client Triad resolution. */
 export type ClientResolutionErrorCode = 'invalid_client' | 'invalid_redirect_uri' | 'server_error';
@@ -116,7 +169,7 @@ export async function resolveOAuthClient(
       throw new ClientResolutionError('server_error', 'Failed to resolve OAuth client');
     }
 
-    if (!resolvedCimd.redirectUris.includes(redirectUri)) {
+    if (!matchesRegisteredRedirectUri(resolvedCimd.redirectUris, redirectUri)) {
       throw new ClientResolutionError(
         'invalid_redirect_uri',
         'redirect_uri is not registered for this client',
@@ -148,7 +201,7 @@ export async function resolveOAuthClient(
     throw new ClientResolutionError('invalid_client', 'Unknown or invalid OAuth client');
   }
 
-  if (!stored.redirectUris.includes(redirectUri)) {
+  if (!matchesRegisteredRedirectUri(stored.redirectUris, redirectUri)) {
     throw new ClientResolutionError(
       'invalid_redirect_uri',
       'redirect_uri is not registered for this client',
