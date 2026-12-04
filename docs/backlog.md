@@ -294,10 +294,25 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 
 | ID | Task | Tier | Status | Dependencies | Acceptance Criteria (DoD) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
+| **TSK-06.0** (#60) | Gateway Runtime & Containerfile Plugin Wiring | Standard | done | TSK-04.5, TSK-05.3 | Wire `@mcphub/plugin-fiainvest`, `streamableHttp: true`, and plugin auth resolution into `createApp` / `createNodeGatewayServer` and `Containerfile` runtime stage. |
 | **TSK-06.1** | 60-Day Inactivity Purge Worker | Standard | todo | TSK-01.4 | Scheduled job (Podman/VPS timer or cron; Cloudflare Cron Trigger deferred with D1) cascading deletion for `last_activity_at < NOW() - 60 days`. |
 | **TSK-06.2** (#2) | GitHub Actions CI Pipeline | Standard | done | TSK-01.1 | Automated workflow running `npm run gate` and security/SCA checks on PRs. |
 | **TSK-06.3** | End-to-End Multi-Client Homologation | Complex | todo | TSK-04.5, TSK-05.3 | Verified live connections from Claude Desktop, Claude Web, ChatGPT, and Cursor. |
 | **TSK-06.4** (#9) | Support SEP-2640 MCP Skills Extension | Complex | todo | TSK-03.2, TSK-04.5 | Late Phase 4 / Post-MVP: standalone spec and SEP-2640 Skills Extension support across gateway and plugins for compliant harnesses. |
+
+### Micro-Spec: `TSK-06.0` (#60) — Gateway Runtime & Containerfile Plugin Wiring
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* Add `@mcphub/plugin-fiainvest` dependency to `apps/mcp-gateway/package.json`; derive `resolvePluginAuth` from `registry` in `createApp` (`apps/mcp-gateway/src/index.ts`) when not explicitly overridden; default `createNodeGatewayServer` (`apps/mcp-gateway/src/node-server.ts`) to `plugins: [createFiaInvestPlugin()]` (overridable via `options.plugins`) and `streamableHttp: true`; copy `plugins/fiainvest/package.json` and `plugins/fiainvest/dist` into `Containerfile` `builder` and `runtime` stages.
+   - *Non-Scope:* Changing OAuth/MCP protocol logic, `fiainvest` tools/prompts/resources, or live multi-client homologation (`TSK-06.3`).
+2. **Input/Output Contract:**
+   - `createNodeGatewayServer({ env })` serves `GET /` with the `fiainvest` onboarding card, `GET /oauth/authorize?...&resource=.../fiainvest/mcp` with the FIA Invest login prompt, and `/:slug/mcp` via Streamable HTTP.
+   - `createApp({ plugins })` automatically resolves `loginPrompt` and `validateUpstream` from registered plugins unless `resolvePluginAuth` is explicitly provided.
+3. **Invariants & Failure Modes:**
+   - Zero `/* v8 ignore */`; preserves fail-closed `401`/`503` behavior when no matching plugin or verifier exists.
+   - `Containerfile` `builder` builds all workspaces and `runtime` includes `plugins/fiainvest/dist`.
+4. **Verification Criteria:**
+   - Red test in `apps/mcp-gateway/test/runtime-wiring.test.ts` fails pre-fix; post-fix `npm run build`, `npm run gate` (100% statement coverage), `npm audit --audit-level=high`, and local Docker container smoke test pass.
 
 ### Micro-Spec: `TSK-06.2` (#2) — GitHub Actions CI Pipeline
 
