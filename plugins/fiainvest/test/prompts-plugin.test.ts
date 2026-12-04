@@ -225,6 +225,13 @@ describe('TSK-04.5 Guided Prompts & IMcpPlugin Assembly', () => {
     const toolRes = await exerciseTool.execute({});
     expect(toolRes.isError).toBeUndefined();
     expect(toolRes.structuredContent).toEqual({ data: optionsExerciseFixture });
+
+    // Real FIA Invest logins may return refresh: '' alongside a valid access JWT
+    const emptyRefreshTools = await plugin.registerTools({
+      ...validCtx,
+      credentials: { access: 'synthetic-access-token-v2', refresh: '' },
+    });
+    expect(emptyRefreshTools).toHaveLength(13);
   });
 
   it('keeps plugins/fiainvest/src/{prompts,plugin}.ts free of node:*, process.env, Buffer, and /* v8 ignore */', () => {
