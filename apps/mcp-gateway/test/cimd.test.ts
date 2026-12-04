@@ -709,6 +709,32 @@ describe('CIMD metadata schema validation (validateCimdMetadata)', () => {
     expect(minimal.tokenEndpointAuthMethod).toBe('none');
   });
 
+  it('accepts CIMD metadata with private_key_jwt when token_endpoint_auth_methods_supported includes none', () => {
+    const chatgptClient = validateCimdMetadata(
+      'https://chatgpt.com/oauth/EQRNoWZHapf4/client.json',
+      {
+        client_id: 'https://chatgpt.com/oauth/EQRNoWZHapf4/client.json',
+        redirect_uris: ['https://chatgpt.com/connector/oauth/EQRNoWZHapf4'],
+        token_endpoint_auth_method: 'private_key_jwt',
+        token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
+        client_name: 'ChatGPT',
+      },
+    );
+    expect(chatgptClient.tokenEndpointAuthMethod).toBe('none');
+    expect(chatgptClient.clientName).toBe('ChatGPT');
+
+    expectCimdError(
+      () =>
+        validateCimdMetadata(VALID_CLIENT_ID, {
+          client_id: VALID_CLIENT_ID,
+          redirect_uris: ['https://claude.ai/cb'],
+          token_endpoint_auth_method: 'private_key_jwt',
+          token_endpoint_auth_methods_supported: ['private_key_jwt'],
+        }),
+      'INVALID_METADATA',
+    );
+  });
+
   it('accepts exactly 32 redirect_uris and rejects 33', () => {
     const maxRedirects = Array.from(
       { length: CIMD_MAX_REDIRECT_URIS },

@@ -225,10 +225,13 @@ export function validateCimdMetadata(
     );
   }
 
-  if (
-    record.token_endpoint_auth_method !== undefined &&
-    record.token_endpoint_auth_method !== 'none'
-  ) {
+  const supportsNoneAuthMethod =
+    record.token_endpoint_auth_method === undefined ||
+    record.token_endpoint_auth_method === 'none' ||
+    (Array.isArray(record.token_endpoint_auth_methods_supported) &&
+      record.token_endpoint_auth_methods_supported.includes('none'));
+
+  if (!supportsNoneAuthMethod) {
     throw new CimdValidationError(
       'INVALID_METADATA',
       'CIMD token_endpoint_auth_method must be none',
