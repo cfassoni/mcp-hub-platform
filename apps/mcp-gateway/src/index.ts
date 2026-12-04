@@ -1,4 +1,5 @@
 import { createHealthPayload, type IMcpPlugin, type IStorageDriver } from '@mcphub/core';
+import { registerHubWebRoutes } from '@mcphub/hub-web';
 import { Hono } from 'hono';
 import type { GatewayConfig } from './config.js';
 import { createMcpExecutionContextResolver } from './mcp/auth-context.js';
@@ -151,6 +152,11 @@ export function createApp(options?: GatewayAppOptions): Hono {
         ? options.plugins
         : createPluginRegistry(options.plugins)
       : createPluginRegistry();
+
+  registerHubWebRoutes(app, {
+    plugins: registry.list(),
+    appBaseUrl,
+  });
 
   const streamableHttpEnabled =
     (options?.streamableHttp !== undefined && options.streamableHttp !== false) ||

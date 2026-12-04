@@ -5,6 +5,7 @@ FROM node:26-slim AS builder
 WORKDIR /app
 
 COPY package.json package-lock.json ./
+COPY apps/hub-web/package.json ./apps/hub-web/package.json
 COPY apps/mcp-gateway/package.json ./apps/mcp-gateway/package.json
 COPY packages/mcp-core/package.json ./packages/mcp-core/package.json
 COPY packages/storage-sqlite/package.json ./packages/storage-sqlite/package.json
@@ -14,6 +15,7 @@ RUN npm ci
 COPY tsconfig.base.json ./
 COPY packages/mcp-core ./packages/mcp-core
 COPY packages/storage-sqlite ./packages/storage-sqlite
+COPY apps/hub-web ./apps/hub-web
 COPY apps/mcp-gateway ./apps/mcp-gateway
 
 RUN npm run build && npm prune --omit=dev
@@ -34,6 +36,8 @@ COPY --from=builder /app/packages/mcp-core/package.json ./packages/mcp-core/pack
 COPY --from=builder /app/packages/mcp-core/dist ./packages/mcp-core/dist
 COPY --from=builder /app/packages/storage-sqlite/package.json ./packages/storage-sqlite/package.json
 COPY --from=builder /app/packages/storage-sqlite/dist ./packages/storage-sqlite/dist
+COPY --from=builder /app/apps/hub-web/package.json ./apps/hub-web/package.json
+COPY --from=builder /app/apps/hub-web/dist ./apps/hub-web/dist
 COPY --from=builder /app/apps/mcp-gateway/package.json ./apps/mcp-gateway/package.json
 COPY --from=builder /app/apps/mcp-gateway/dist ./apps/mcp-gateway/dist
 COPY --from=builder /app/apps/mcp-gateway/bin ./apps/mcp-gateway/bin
