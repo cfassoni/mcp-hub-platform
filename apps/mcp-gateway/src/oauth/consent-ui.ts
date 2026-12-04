@@ -7,7 +7,7 @@ export const PORTAL_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.
   pragma: 'no-cache',
   'x-frame-options': 'DENY',
   'content-security-policy':
-    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+    "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
 });
