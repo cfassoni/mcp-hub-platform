@@ -437,6 +437,90 @@ describe('Universal Client Triad resolution (Static / CIMD / DCR)', () => {
     expect(storageErr.message).not.toContain('/var/lib/mcphub/vault.sqlite');
   });
 
+  it('supports RFC 8252 loopback ephemeral ports when registered CIMD/DCR loopback URI omits a port', async () => {
+    const storage = await createTestStorage();
+    const codexClientId = 'https://chatgpt.com/oauth/codex/DV85tNIxgjMT/client.json';
+    const cimdFetch = vi.fn<CimdFetchFn>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          client_id: codexClientId,
+          client_name: 'Codex',
+          redirect_uris: [
+            'http://127.0.0.1/callback/DV85tNIxgjMT',
+            'http://localhost/callback/DV85tNIxgjMT',
+          ],
+          token_endpoint_auth_method: 'none',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    const cimdValidator = createCimdValidator({ fetchFn: cimdFetch, storage });
+
+    const resolved127 = await resolveOAuthClient(
+      codexClientId,
+      'http://127.0.0.1:54321/callback/DV85tNIxgjMT',
+      { storage, cimdValidator },
+    );
+    expect(resolved127.redirectUri).toBe('http://127.0.0.1:54321/callback/DV85tNIxgjMT');
+
+    const resolvedLocalhost = await resolveOAuthClient(
+      codexClientId,
+      'http://localhost:61234/callback/DV85tNIxgjMT',
+      { storage, cimdValidator },
+    );
+    expect(resolvedLocalhost.redirectUri).toBe('http://localhost:61234/callback/DV85tNIxgjMT');
+
+    await storage.upsertOAuthClient({
+      clientId: 'dcr_loopback_no_port',
+      kind: 'dcr',
+      redirectUris: ['http://[::1]/cb'],
+      tokenEndpointAuthMethod: 'none',
+      nowIso: '2026-12-01T00:00:00.000Z',
+    });
+    const resolvedIpv6 = await resolveOAuthClient('dcr_loopback_no_port', 'http://[::1]:50000/cb', {
+      storage,
+      cimdValidator,
+    });
+    expect(resolvedIpv6.redirectUri).toBe('http://[::1]:50000/cb');
+
+    // Reject path mismatch, query mismatch, https upgrade, or non-loopback port changes
+    await expectResolutionError(
+      resolveOAuthClient(codexClientId, 'http://127.0.0.1:54321/callback/other', {
+        storage,
+        cimdValidator,
+      }),
+      'invalid_redirect_uri',
+    );
+    await expectResolutionError(
+      resolveOAuthClient(codexClientId, 'http://127.0.0.1:54321/callback/DV85tNIxgjMT?x=1', {
+        storage,
+        cimdValidator,
+      }),
+      'invalid_redirect_uri',
+    );
+    await expectResolutionError(
+      resolveOAuthClient(codexClientId, 'https://127.0.0.1:54321/callback/DV85tNIxgjMT', {
+        storage,
+        cimdValidator,
+      }),
+      'invalid_redirect_uri',
+    );
+    await expectResolutionError(
+      resolveOAuthClient(codexClientId, 'http://127.0.0.1:0/callback/DV85tNIxgjMT', {
+        storage,
+        cimdValidator,
+      }),
+      'invalid_redirect_uri',
+    );
+    await expectResolutionError(
+      resolveOAuthClient(codexClientId, 'not-a-valid-url', {
+        storage,
+        cimdValidator,
+      }),
+      'invalid_redirect_uri',
+    );
+  });
+
   it('keeps oauth/client-resolver.ts free of node:*, process.env, Buffer, and v8 ignore comments', () => {
     const filePath = fileURLToPath(new URL('../src/oauth/client-resolver.ts', import.meta.url));
     const source = readFileSync(filePath, 'utf8');
