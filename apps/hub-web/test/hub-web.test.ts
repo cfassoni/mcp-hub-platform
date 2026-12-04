@@ -117,6 +117,11 @@ describe('TSK-05.1 Hub Landing Page & Connector Catalog', () => {
     expect(html).toContain('Teste &quot;XSS&quot; &amp; &lt;tag&gt;');
     expect(html).toContain('https://hub.example.com/fiainvest/mcp');
     expect(html).toContain('1 conector ativo');
+    expect(html).toContain('Claude Desktop e Claude Web');
+    expect(html).toContain('ChatGPT');
+    expect(html).toContain('~/.cursor/mcp.json');
+    expect(html).toContain('&quot;mcpServers&quot;');
+    expect(html).toContain('&quot;url&quot;: &quot;https://hub.example.com/fiainvest/mcp&quot;');
 
     const noLocaleCatalog = buildConnectorCatalog([
       {
