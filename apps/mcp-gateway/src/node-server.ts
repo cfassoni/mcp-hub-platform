@@ -130,6 +130,7 @@ export async function createNodeGatewayServer(
       storage,
       cimdFetch,
       plugins,
+      defaultPluginSlug: plugins[0]?.metadata.slug,
       streamableHttp: true,
     });
 

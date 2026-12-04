@@ -53,6 +53,14 @@ describe('Gateway runtime & Containerfile plugin wiring (TSK-06.0)', () => {
     const authHtml = await authRes.text();
     expect(authHtml).toContain('Conectar sua conta FIA Invest');
 
+    const rootResourceParams = new URLSearchParams(authorizeParams);
+    rootResourceParams.set('resource', 'https://mcphub.example.com');
+    const rootResourceAuthRes = await fetch(
+      `http://127.0.0.1:${handle.port}/oauth/authorize?${rootResourceParams.toString()}`,
+    );
+    expect(rootResourceAuthRes.status).toBe(200);
+    expect(await rootResourceAuthRes.text()).toContain('Conectar sua conta FIA Invest');
+
     const mcpChallengeRes = await fetch(`http://127.0.0.1:${handle.port}/fiainvest/mcp`, {
       method: 'POST',
     });
