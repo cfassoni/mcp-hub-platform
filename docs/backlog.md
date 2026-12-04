@@ -261,7 +261,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | ID | Task | Tier | Status | Dependencies | Acceptance Criteria (DoD) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **TSK-05.1** (#54) | Hub Landing Page & Connector Catalog | Standard | done | TSK-01.1 | Responsive portal presenting the platform and active connectors (`pt-BR` user-facing copy). |
-| **TSK-05.2** | Onboarding Card & Client Connection Snippets | Trivial | todo | TSK-05.1 | Direct MCP URL copy + setup snippets for Claude Desktop, Claude Web, ChatGPT, Cursor. |
+| **TSK-05.2** (#56) | Onboarding Card & Client Connection Snippets | Trivial | done | TSK-05.1 | Direct MCP URL + setup snippets for Claude Desktop, Claude Web, ChatGPT, Cursor. Copy is click-to-select (`user-select: all`) because the portal CSP forbids scripts. |
 | **TSK-05.3** | Responsive Authorization & Consent UI | Standard | todo | TSK-02.7 | Clean upstream login and 1-click agent authorization views. |
 
 ### Micro-Spec: `TSK-05.1` (#54) — Hub Landing Page & Connector Catalog

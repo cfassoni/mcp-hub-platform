@@ -159,6 +159,28 @@ const LANDING_STYLES = `
     font-size: 0.78rem;
     color: #93c5fd;
     overflow-wrap: anywhere;
+    user-select: all;
+    cursor: copy;
+  }
+  details.onboarding {
+    border-top: 1px solid var(--border);
+    padding-top: 10px;
+    font-size: 0.85rem;
+  }
+  details.onboarding summary { cursor: pointer; font-weight: 600; color: #93c5fd; }
+  details.onboarding h4 { margin: 12px 0 4px; font-size: 0.85rem; }
+  details.onboarding p { font-size: 0.82rem; }
+  pre.snippet {
+    margin: 4px 0 0;
+    padding: 8px 10px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 0.78rem;
+    color: #93c5fd;
+    overflow-x: auto;
+    user-select: all;
+    cursor: copy;
   }
   .empty {
     background: var(--surface);
@@ -184,6 +206,27 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+/** Renders per-client setup instructions (`pt-BR`); the MCP URL and snippets select in one click. */
+function renderOnboarding(connector: ConnectorCatalogEntry): string {
+  const url = escapeHtml(connector.mcpUrl);
+  const cursorConfig = escapeHtml(
+    JSON.stringify({ mcpServers: { [connector.slug]: { url: connector.mcpUrl } } }, null, 2),
+  );
+  return `<details class="onboarding">
+    <summary>Como conectar</summary>
+    <p>Clique na URL ou no trecho de configuração para selecioná-lo e copie com Ctrl+C.</p>
+    <h4>Claude Desktop e Claude Web</h4>
+    <p>Configurações → Conectores → Adicionar conector personalizado e informe a URL:</p>
+    <pre class="snippet">${url}</pre>
+    <h4>ChatGPT</h4>
+    <p>Configurações → Conectores → Criar (modo desenvolvedor), servidor MCP com a URL:</p>
+    <pre class="snippet">${url}</pre>
+    <h4>Cursor</h4>
+    <p>Adicione ao arquivo <code>~/.cursor/mcp.json</code>:</p>
+    <pre class="snippet">${cursorConfig}</pre>
+  </details>`;
+}
+
 function renderConnectorCard(connector: ConnectorCatalogEntry): string {
   const localeMeta =
     connector.locale !== undefined
@@ -201,6 +244,7 @@ function renderConnectorCard(connector: ConnectorCatalogEntry): string {
     ${localeMeta}
   </div>
   <div class="endpoint" aria-label="Endpoint MCP">${escapeHtml(connector.mcpUrl)}</div>
+  ${renderOnboarding(connector)}
 </article>`;
 }
 
