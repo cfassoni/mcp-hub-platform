@@ -260,9 +260,24 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 
 | ID | Task | Tier | Status | Dependencies | Acceptance Criteria (DoD) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **TSK-05.1** | Hub Landing Page & Connector Catalog | Standard | todo | TSK-01.1 | Responsive portal presenting the platform and active connectors (`pt-BR` user-facing copy). |
+| **TSK-05.1** (#54) | Hub Landing Page & Connector Catalog | Standard | done | TSK-01.1 | Responsive portal presenting the platform and active connectors (`pt-BR` user-facing copy). |
 | **TSK-05.2** | Onboarding Card & Client Connection Snippets | Trivial | todo | TSK-05.1 | Direct MCP URL copy + setup snippets for Claude Desktop, Claude Web, ChatGPT, Cursor. |
 | **TSK-05.3** | Responsive Authorization & Consent UI | Standard | todo | TSK-02.7 | Clean upstream login and 1-click agent authorization views. |
+
+### Micro-Spec: `TSK-05.1` (#54) — Hub Landing Page & Connector Catalog
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* New workspace package `apps/hub-web` (`@mcphub/hub-web`) with pure Web-Standards connector catalog builder (`apps/hub-web/src/catalog.ts`), responsive `pt-BR` HTML landing page renderer (`apps/hub-web/src/landing-page.ts`), Hono `GET /` route/app (`apps/hub-web/src/routes.ts`), barrel exports (`apps/hub-web/src/index.ts`), wiring `GET /` into `apps/mcp-gateway` (`createApp`), and updating root `package.json` `build` + `Containerfile` for `@mcphub/hub-web`.
+   - *Non-Scope:* Onboarding copy-to-clipboard cards & client setup snippets (`TSK-05.2`), responsive OAuth login/consent UI refactor (`TSK-05.3`), and client-side JS bundles.
+2. **Input/Output Contract:**
+   - `buildConnectorCatalog(plugins, appBaseUrl?)` maps `IMcpPlugin[]` (using `assertValidPluginSlug`) to deterministically sorted `ConnectorCatalogEntry[]` (`slug`, `name`, `version`, `description`, `category`, `locale`, `mcpUrl`), deriving `mcpUrl` strictly from HTTPS `appBaseUrl` when provided or relative `/${slug}/mcp` otherwise.
+   - `renderHubLandingPage({ connectors, appBaseUrl?, platformName? })` returns responsive HTML5 (`pt-BR` copy, viewport meta, CSS Grid cards, `pt-BR` empty state when `connectors` is empty) with all dynamic strings HTML-escaped.
+   - `registerHubWebRoutes(app, options?)` and `createHubWebApp(options?)` serve `GET /` with `200 OK`, `Content-Type: text/html; charset=utf-8`, and `HUB_WEB_SECURITY_HEADERS` (`no-store`, `X-Frame-Options: DENY`, `CSP default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'`).
+3. **Invariants & Failure Modes:**
+   - Zero `node:*`, zero `process.env`, zero `Buffer`, zero `/* v8 ignore */` in `apps/hub-web/src/`.
+   - Never derives public URLs from untrusted `Host` or `X-Forwarded-*` headers; rejects non-HTTPS `appBaseUrl` when provided; escapes all HTML-interpolated metadata against XSS.
+4. **Verification Criteria:**
+   - Pre-implementation red test (`apps/hub-web/test/hub-web.test.ts`) fails reproducibly; post-implementation `npm run build`, `npm run gate` (100% V8 statement coverage on `apps/hub-web/src/catalog.ts` and critical flow tests), and `npm audit --audit-level=high` exit `0`.
 
 ---
 

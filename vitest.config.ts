@@ -24,7 +24,12 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov'],
-      include: ['packages/*/src/**/*.ts', 'apps/mcp-gateway/src/**/*.ts', 'plugins/*/src/**/*.ts'],
+      include: [
+        'packages/*/src/**/*.ts',
+        'apps/hub-web/src/**/*.ts',
+        'apps/mcp-gateway/src/**/*.ts',
+        'plugins/*/src/**/*.ts',
+      ],
       exclude: ['**/*.d.ts', '**/test/**'],
       thresholds: {
         statements: 100,
