@@ -49,8 +49,7 @@ function extractStoredTokens(
     credentials === null ||
     typeof credentials.access !== 'string' ||
     credentials.access.length === 0 ||
-    typeof credentials.refresh !== 'string' ||
-    credentials.refresh.length === 0
+    typeof credentials.refresh !== 'string'
   ) {
     throw new UpstreamClientError({
       message: 'Credenciais upstream da FIA Invest ausentes ou inválidas no cofre.',
