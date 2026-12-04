@@ -2,6 +2,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import process from 'node:process';
 import { Readable } from 'node:stream';
+import type { IMcpPlugin } from '@mcphub/core';
+import { createFiaInvestPlugin } from '@mcphub/plugin-fiainvest';
 import { createSqliteStorageDriver, type SqliteStorageDriver } from '@mcphub/storage-sqlite';
 import type { Hono } from 'hono';
 import {
@@ -23,6 +25,7 @@ export interface SignalTarget {
 /** Options for starting the Node.js 26 HTTP server adapter. */
 export interface NodeGatewayServerOptions {
   readonly env?: GatewayEnvInput;
+  readonly plugins?: readonly IMcpPlugin[];
   readonly createGatewayApp?: (options: GatewayAppOptions) => Hono;
   readonly cimdFetch?: CimdFetchFn;
 }
@@ -121,7 +124,15 @@ export async function createNodeGatewayServer(
   try {
     await storage.migrate();
     const cimdFetch = options?.cimdFetch ?? createNodeSsrfFetch();
-    const app = (options?.createGatewayApp ?? createApp)({ config, storage, cimdFetch });
+    const plugins = options?.plugins ?? [createFiaInvestPlugin()];
+    const app = (options?.createGatewayApp ?? createApp)({
+      config,
+      storage,
+      cimdFetch,
+      plugins,
+      defaultPluginSlug: plugins[0]?.metadata.slug,
+      streamableHttp: true,
+    });
 
     const server = createServer((req, res) => {
       void (async () => {

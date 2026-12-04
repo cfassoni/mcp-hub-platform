@@ -89,6 +89,27 @@ export function createApp(options?: GatewayAppOptions): Hono {
       ...(options?.cimdFetch !== undefined ? { fetchFn: options.cimdFetch } : {}),
     });
 
+  const registry =
+    options?.plugins !== undefined
+      ? isPluginRegistry(options.plugins)
+        ? options.plugins
+        : createPluginRegistry(options.plugins)
+      : createPluginRegistry();
+
+  const resolvePluginAuth =
+    options?.resolvePluginAuth ??
+    ((pluginSlug: string) => {
+      const plugin = registry.get(pluginSlug);
+      if (plugin === undefined) {
+        return undefined;
+      }
+      const auth = plugin.getAuthRequirements();
+      return {
+        ...(auth.loginPrompt !== undefined ? { loginPrompt: auth.loginPrompt } : {}),
+        ...(auth.validateUpstream !== undefined ? { validateUpstream: auth.validateUpstream } : {}),
+      };
+    });
+
   const ssoEnabled =
     options?.authorizeHandler === undefined &&
     encryptionMasterKey !== undefined &&
@@ -99,7 +120,7 @@ export function createApp(options?: GatewayAppOptions): Hono {
     options?.authorizeHandler ??
     (ssoEnabled
       ? createSsoAuthorizeHandler({
-          resolvePluginAuth: options?.resolvePluginAuth,
+          resolvePluginAuth,
           generateToken: options?.ssoOptions?.generateToken,
         })
       : undefined);
@@ -136,7 +157,7 @@ export function createApp(options?: GatewayAppOptions): Hono {
       encryptionMasterKey,
       sessionTtlDays: options?.sessionTtlDays,
       loginVerifier: options?.loginVerifier,
-      resolvePluginAuth: options?.resolvePluginAuth,
+      resolvePluginAuth,
       ...options?.ssoOptions,
     });
   }
@@ -145,13 +166,6 @@ export function createApp(options?: GatewayAppOptions): Hono {
     appBaseUrl,
     ...scopeOptions,
   });
-
-  const registry =
-    options?.plugins !== undefined
-      ? isPluginRegistry(options.plugins)
-        ? options.plugins
-        : createPluginRegistry(options.plugins)
-      : createPluginRegistry();
 
   registerHubWebRoutes(app, {
     plugins: registry.list(),
