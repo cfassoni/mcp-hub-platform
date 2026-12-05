@@ -37,7 +37,7 @@ describe('OAuth 2.1 discovery metadata builders (RFC 8414 & RFC 9728)', () => {
       response_types_supported: ['code'],
       grant_types_supported: ['authorization_code'],
       code_challenge_methods_supported: ['S256'],
-      token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+      token_endpoint_auth_methods_supported: ['none'],
       client_id_metadata_document_supported: true,
     });
     expect('scopes_supported' in meta).toBe(false);
@@ -121,7 +121,7 @@ describe('gateway well-known discovery endpoints', () => {
       response_types_supported: ['code'],
       grant_types_supported: ['authorization_code'],
       code_challenge_methods_supported: ['S256'],
-      token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+      token_endpoint_auth_methods_supported: ['none'],
       client_id_metadata_document_supported: true,
       scopes_supported: ['portfolio:read'],
     });

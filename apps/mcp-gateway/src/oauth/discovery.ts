@@ -13,11 +13,7 @@ export interface AuthorizationServerMetadata {
   readonly response_types_supported: readonly ['code'];
   readonly grant_types_supported: readonly ['authorization_code'];
   readonly code_challenge_methods_supported: readonly ['S256'];
-  readonly token_endpoint_auth_methods_supported: readonly [
-    'none',
-    'client_secret_post',
-    'client_secret_basic',
-  ];
+  readonly token_endpoint_auth_methods_supported: readonly ['none'];
   readonly client_id_metadata_document_supported: true;
   readonly scopes_supported?: readonly string[];
 }
@@ -61,7 +57,7 @@ export function buildAuthorizationServerMetadata(
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code'],
     code_challenge_methods_supported: ['S256'],
-    token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+    token_endpoint_auth_methods_supported: ['none'],
     client_id_metadata_document_supported: true,
     ...(scopes !== undefined && scopes.length > 0 ? { scopes_supported: [...scopes] } : {}),
   };
