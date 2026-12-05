@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { IStorageDriver } from '@mcphub/core';
 import { createSqliteStorageDriver, type SqliteStorageDriver } from '@mcphub/storage-sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DCR_MAX_CLIENT_NAME_LENGTH,
   DCR_MAX_PAYLOAD_BYTES,
@@ -458,6 +458,49 @@ describe('POST /oauth/register endpoint', () => {
     const stored = await handle.storage.getOAuthClient(body.client_id);
     expect(stored?.kind).toBe('dcr');
     expect(stored?.redirectUris).toEqual(['https://vscode.dev/redirect']);
+  });
+
+  it('logs sanitized metadata diagnostics on DCR rejection without exposing secrets', async () => {
+    const storage = await createTestStorage();
+    const app = createApp({ storage });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      const res = await app.request('/oauth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          redirect_uris: [123, 'not-a-valid-url', 'https://client.example.com/cb'],
+          token_endpoint_auth_method: 'client_secret_basic',
+          grant_types: ['authorization_code'],
+          response_types: ['code'],
+        }),
+      });
+
+      expect(res.status).toBe(400);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const logged = JSON.parse(warnSpy.mock.calls[0]?.[0] as string) as {
+        event: string;
+        status: number;
+        error: string;
+        metadata: {
+          token_endpoint_auth_method: string;
+          redirect_origins: string[];
+          has_client_secret: boolean;
+        };
+      };
+      expect(logged.event).toBe('oauth_dcr_rejected');
+      expect(logged.status).toBe(400);
+      expect(logged.metadata.token_endpoint_auth_method).toBe('client_secret_basic');
+      expect(logged.metadata.redirect_origins).toEqual([
+        'non-string',
+        'invalid-url',
+        'https://client.example.com',
+      ]);
+      expect(logged.metadata.has_client_secret).toBe(false);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it('keeps oauth/dcr.ts free of node:*, process.env, Buffer, and v8 ignore comments', () => {

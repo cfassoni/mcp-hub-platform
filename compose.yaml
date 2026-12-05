@@ -1,0 +1,23 @@
+services:
+  mcphub:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: mcphub:local
+    container_name: mcphub-local
+    env_file:
+      - .env
+    ports:
+      - '8787:8787'
+    volumes:
+      - mcphub-data:/data
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+volumes:
+  mcphub-data:
+    external: true

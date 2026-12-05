@@ -135,12 +135,37 @@ export async function createNodeGatewayServer(
     });
 
     const server = createServer((req, res) => {
+      const startedAt = Date.now();
+      const method = req.method ?? 'GET';
+      const pathOnly = (req.url ?? '/').split('?', 1)[0] ?? '/';
       void (async () => {
         try {
           const request = createNodeRequest(req, config.appBaseUrl);
           const response = await app.fetch(request);
           await writeNodeResponse(response, res, req.method);
+          console.info(
+            JSON.stringify({
+              ts: new Date().toISOString(),
+              level: 'info',
+              event: 'http_request',
+              method,
+              path: pathOnly,
+              status: response.status,
+              duration_ms: Date.now() - startedAt,
+            }),
+          );
         } catch {
+          console.error(
+            JSON.stringify({
+              ts: new Date().toISOString(),
+              level: 'error',
+              event: 'http_unhandled_error',
+              method,
+              path: pathOnly,
+              status: 500,
+              duration_ms: Date.now() - startedAt,
+            }),
+          );
           res.statusCode = 500;
           res.setHeader('content-type', 'application/json');
           res.end(JSON.stringify({ error: 'Internal Server Error' }));
@@ -160,6 +185,16 @@ export async function createNodeGatewayServer(
     });
 
     const address = server.address() as AddressInfo;
+    console.info(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        level: 'info',
+        event: 'gateway_listening',
+        host: config.host,
+        port: address.port,
+        app_base_url: config.appBaseUrl,
+      }),
+    );
     let stopPromise: Promise<void> | undefined;
 
     const stop = (): Promise<void> => {
