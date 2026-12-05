@@ -218,7 +218,7 @@ export function resolveResourcePluginSlug(
 
 ```ts
 export const AUTH_CODE_TTL_SECONDS = 120;
-export const AUTHORIZE_MAX_STATE_LENGTH = 512;
+export const AUTHORIZE_MAX_STATE_LENGTH = 4096;
 export const AUTHORIZE_MAX_SCOPE_LENGTH = 1024;
 
 export type OAuthAuthorizeErrorCode =
@@ -273,7 +273,7 @@ Before inspecting query parameters, `GET /oauth/authorize` sets `Cache-Control: 
    - Until Phase 1 completes, the server MUST NEVER issue a `302` redirect (preventing open-redirect phishing).
 
 2. **Phase 2 — Verified `(client, redirectUri)` (Redirects `302 Found` with `Cache-Control: no-store`):**
-   - **State Validation (First):** Extract `state` (`searchParams.getAll('state')`). If present with count `> 1`, length `=== 0` or `> AUTHORIZE_MAX_STATE_LENGTH` (`512`), or containing ASCII control chars (`\u0000-\u001f`, `\u007f`), fail with `buildAuthorizeErrorRedirect(redirectUri, 'invalid_request', 'Invalid state parameter')` (omitting untrusted `state`). Otherwise retain `validatedState`.
+   - **State Validation (First):** Extract `state` (`searchParams.getAll('state')`). If present with count `> 1`, length `=== 0` or `> AUTHORIZE_MAX_STATE_LENGTH` (`4096`), or containing ASCII control chars (`\u0000-\u001f`, `\u007f`), fail with `buildAuthorizeErrorRedirect(redirectUri, 'invalid_request', 'Invalid state parameter')` (omitting untrusted `state`). Otherwise retain `validatedState`.
    - **Duplicate Query Parameter Guard:** For every key in `searchParams.keys()`, if `searchParams.getAll(key).length > 1`, redirect with `error=invalid_request` (preserving `validatedState`).
    - **`response_type`:** Must equal `'code'`. If omitted -> `invalid_request`; if present and `!== 'code'` -> `unsupported_response_type`.
    - **`code_challenge_method`:** Must strictly equal `'S256'`. Strictly rejects `'plain'` and omitted values with `invalid_request` (`PKCE S256 is required`).
