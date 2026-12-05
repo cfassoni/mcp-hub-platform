@@ -16,7 +16,7 @@ import {
 } from './pkce.js';
 
 export const AUTH_CODE_TTL_SECONDS = 120;
-export const AUTHORIZE_MAX_STATE_LENGTH = 512;
+export const AUTHORIZE_MAX_STATE_LENGTH = 4096;
 export const AUTHORIZE_MAX_SCOPE_LENGTH = 1024;
 export const TOKEN_MAX_PAYLOAD_BYTES = 8 * 1024;
 export const ACCESS_TOKEN_TTL_SECONDS = 3600;

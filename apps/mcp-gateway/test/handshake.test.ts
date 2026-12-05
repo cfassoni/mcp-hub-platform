@@ -139,7 +139,7 @@ function makeAutoApproveHandler(userId = 'user_1'): OAuthAuthorizeHandler {
 describe('OAuth 2.1 Handshake (PKCE S256, RFC 8707 resource, /oauth/authorize & /oauth/token)', () => {
   it('exports ratified constants, types, and barrel re-exports from @mcphub/gateway', () => {
     expect(AUTH_CODE_TTL_SECONDS).toBe(120);
-    expect(AUTHORIZE_MAX_STATE_LENGTH).toBe(512);
+    expect(AUTHORIZE_MAX_STATE_LENGTH).toBe(4096);
     expect(AUTHORIZE_MAX_SCOPE_LENGTH).toBe(1024);
     expect(TOKEN_MAX_PAYLOAD_BYTES).toBe(8 * 1024);
     expect(ACCESS_TOKEN_TTL_SECONDS).toBe(3600);
@@ -441,7 +441,7 @@ describe('OAuth 2.1 Handshake (PKCE S256, RFC 8707 resource, /oauth/authorize & 
       await expectAuthorizeRedirectError(baseApp, badStateQuery, 'invalid_request', undefined);
     }
 
-    // Valid state (exact 512 chars) is preserved across Phase 2 errors
+    // Valid state (exact 4096 chars) is preserved across Phase 2 errors
     const validState = 's'.repeat(AUTHORIZE_MAX_STATE_LENGTH);
 
     // Duplicate query param
