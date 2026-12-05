@@ -316,6 +316,39 @@ async function readBoundedRegistrationJson(request: Request): Promise<unknown> {
   }
 }
 
+function summarizeDcrPayloadForLog(rawPayload: unknown): Record<string, unknown> | undefined {
+  if (typeof rawPayload !== 'object' || rawPayload === null || Array.isArray(rawPayload)) {
+    return undefined;
+  }
+
+  const record = rawPayload as Record<string, unknown>;
+  const redirectOrigins = Array.isArray(record.redirect_uris)
+    ? record.redirect_uris.map((entry) => {
+        if (typeof entry !== 'string') {
+          return 'non-string';
+        }
+        try {
+          const parsed = new URL(entry);
+          return `${parsed.protocol}//${parsed.host}`;
+        } catch {
+          return 'invalid-url';
+        }
+      })
+    : undefined;
+
+  return {
+    keys: Object.keys(record).sort(),
+    ...(typeof record.token_endpoint_auth_method === 'string'
+      ? { token_endpoint_auth_method: record.token_endpoint_auth_method }
+      : {}),
+    ...(Array.isArray(record.grant_types) ? { grant_types: record.grant_types } : {}),
+    ...(Array.isArray(record.response_types) ? { response_types: record.response_types } : {}),
+    ...(redirectOrigins !== undefined ? { redirect_origins: redirectOrigins } : {}),
+    has_client_id: 'client_id' in record && record.client_id !== undefined,
+    has_client_secret: 'client_secret' in record && record.client_secret !== undefined,
+  };
+}
+
 /**
  * Registers the RFC 7591 `POST /oauth/register` Dynamic Client Registration endpoint on a Hono app,
  * failing closed with `503` when `storage` is unconfigured.
@@ -338,8 +371,9 @@ export function registerDcrRoutes(app: Hono, options: DcrRoutesOptions): void {
       );
     }
 
+    let rawBody: unknown;
     try {
-      const rawBody = await readBoundedRegistrationJson(c.req.raw);
+      rawBody = await readBoundedRegistrationJson(c.req.raw);
       const validated = validateDcrRegistrationRequest(rawBody);
 
       const nowMs = now();
@@ -382,6 +416,18 @@ export function registerDcrRoutes(app: Hono, options: DcrRoutesOptions): void {
       );
     } catch (error) {
       if (error instanceof DcrValidationError) {
+        const metadataSummary = summarizeDcrPayloadForLog(rawBody);
+        console.warn(
+          JSON.stringify({
+            ts: new Date().toISOString(),
+            level: 'warn',
+            event: 'oauth_dcr_rejected',
+            status: error.status,
+            error: error.code,
+            error_description: error.message,
+            ...(metadataSummary !== undefined ? { metadata: metadataSummary } : {}),
+          }),
+        );
         return c.json(
           {
             error: error.code,
