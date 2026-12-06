@@ -337,6 +337,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 > - **Dossier #1 (`[BUG-04]`):** Option A — native `0–100` delta scale (`minimum: 0, maximum: 100`), no heuristic auto-scaling.
 > - **Dossier #2 (`[BUG-05]`):** Option A — authentic upstream query params only (zero `?months=` ghost param, zero client-side array slicing).
 > - **Dossier #3 (`[DATA-01]`):** Strip `account_user_email` PII (`core-invariants.md §4`); keep `http://` `next`/`previous` links, `gamma_display`, and orphan `0%` UUID verbatim (`core-invariants.md §5` Won't Fix).
+> - **Dossier #4 (`[BUG-R2-01]` / QA Round 2):** Option A — remove speculative `apenas_pendentes` / `status=pending` from `consultar_eventos_posicao` (live DRF probe confirmed `position_events/` only supports `ticker`, `page`, `page_size`) and document `is_applied` inspection in the tool description.
 
 | ID | Task | Tier | Status | Dependencies | Acceptance Criteria (DoD) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -348,6 +349,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | **TSK-04.11** (#79) | `[MCP-02]` Add `page` & `limite` Pagination Across Paginated Tools | Standard | done | TSK-04.4 | Exposes optional `page` (`>= 1`) on `consultar_notificacoes`, `consultar_historico_operacoes`, `consultar_eventos_posicao`, `consultar_ranking_ia` (+ `limite` on last two); 100% coverage. |
 | **TSK-04.12** (#80) | `[BUG-03b]` `simular_estrutura_opcoes` Body, Leg Schema & Live Probe | Standard | done | TSK-04.7 | Live `@modelcontextprotocol/inspector` probe on `mcphub-local` confirms `options_list[]` DRF serializer fields (+ `communications`/`position_events` filters); fixes `amount`/`asset_ratio`/`consider_base_ticker_cost`, `items.properties`/`required`, and recursive leg validation; 100% coverage. |
 | **TSK-04.13** (#81) | `[FEAT-01]` Add `consultar_posicoes_carteira` Custody Tool | Complex | done | TSK-04.4 | Standalone spec `docs/architecture/fiainvest-posicoes-carteira.md` (PO approval gate) + 14th tool using `wallets/{id}/` + `hierarchical_positions/{id}/` (wallet mode) and `simplified_list` + `current_positions` + `account_open_options_positions` (account mode); 100% coverage. |
+| **TSK-04.14** (#92) | `[BUG-R2-01]` Remove Speculative `apenas_pendentes` Filter in `consultar_eventos_posicao` | Standard | done | TSK-04.11 | Remove `apenas_pendentes` & `status=pending` per PO Dossier #4 (Option A), document `is_applied` inspection in tool description, update `docs/architecture/fiainvest-tools.md` §3.10 & tests; 100% coverage. |
 
 ### Micro-Spec: `TSK-04.7` (#75) — Surface Sanitized Upstream `4xx` Error Bodies
 
@@ -390,3 +392,10 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 2. **Input/Output Contract:** Align request body with HAR (`amount`, `asset_ratio`, `consider_base_ticker_cost`, plus verified `options_list[]` leg properties/required keys and `expiration_date` if accepted); `validateField` validates each `options_list[i]` via `validateArgs` when `schema.items.properties` is defined.
 3. **Invariants & Failure Modes:** Malformed legs fail locally (`Argumentos inválidos: options_list[i]: ...`) with zero upstream calls.
 4. **Verification Criteria:** Red test covers full schema exposure, valid simulation body, and invalid leg rejection; `npm run build` and `npm run gate` exit `0`.
+
+### Micro-Spec: `TSK-04.14` (#92) — Remove Speculative `apenas_pendentes` Filter in `consultar_eventos_posicao`
+
+1. **Scope & Explicit Non-Scope:** *Scope:* `consultar_eventos_posicao` schema, description, and query builder in `plugins/fiainvest/src/tools.ts`, `docs/architecture/fiainvest-tools.md` §3.10, `plugins/fiainvest/test/fixtures/position-events.json`, and `plugins/fiainvest/test/tools.test.ts`. *Non-Scope:* Client-side filtering of `results` (rejected by PO Dossier #4), `consultar_posicoes_carteira` wallet payload structure, `http://` pagination links, or upstream float precision.
+2. **Input/Output Contract:** Remove `apenas_pendentes` from `consultar_eventos_posicao.inputSchema.properties` (leaving `ticker`, `page`, `limite`) and remove `status: 'pending'` from the upstream query string. Update `description` (`pt-BR`) to clarify that the upstream endpoint does not filter server-side by pending status and clients should inspect `is_applied` (`false` = pendente, `true` = aplicado/liquidado).
+3. **Invariants & Failure Modes:** Only authentic DRF query parameters (`ticker`, `page`, `page_size`) are sent to `/api/wallet/position_events/`; `additionalProperties: false` rejects unknown arguments including `apenas_pendentes`.
+4. **Verification Criteria:** Pre-fix red test in `tools.test.ts` fails reproducibly while `apenas_pendentes` / `status=pending` remains; post-fix `npm run build`, `npm run gate` (100% V8 statement coverage), and `npm audit --audit-level=high` exit `0`.

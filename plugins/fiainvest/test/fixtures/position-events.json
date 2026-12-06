@@ -9,7 +9,8 @@
       "event_type": "DIVIDEND",
       "ex_date": "2026-11-25",
       "payment_date": "2026-12-02",
-      "value_per_share": 0.241
+      "value_per_share": 0.241,
+      "is_applied": false
     }
   ]
 }
