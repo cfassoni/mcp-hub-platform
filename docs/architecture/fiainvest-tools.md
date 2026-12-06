@@ -330,10 +330,12 @@ Every `execute(args)` call MUST validate `args` before invoking `client` or `dis
 - All `UpstreamClientError` instances thrown by `client` or `discovery` (including `400` ambiguous wallet, `404` wallet/expiration/account not found, `401` token refresh failure, `502`/`504` upstream failure) MUST be caught in `execute(args)` and converted into:
   ```ts
   {
-    content: [{ type: 'text', text: sanitizeUpstreamText(error.message) }],
+    content: [{ type: 'text', text }],
     isError: true,
   }
   ```
+  - For `4xx` (`400 <= status < 500`) errors with a non-empty, non-HTML (`!/^\s*<(?:!doctype|html)\b/i.test(body)`) `sanitizedBody`, `text` MUST be `${sanitizeUpstreamText(error.message)} — ${detail}`, where `detail` is `sanitizeUpstreamText(error.sanitizedBody.trim())` truncated to `1000` characters (`+ '...'` when exceeded).
+  - For `5xx` errors, HTML error pages, or empty bodies, `text` MUST remain `sanitizeUpstreamText(error.message)` without surfacing upstream body content.
 - Any unexpected non-`UpstreamClientError` thrown during execution MUST be caught and returned as:
   ```ts
   {
