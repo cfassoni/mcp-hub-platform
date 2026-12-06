@@ -214,8 +214,9 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
 - **Description (`pt-BR`):** `Consulta lucros/perdas (PnL) e geração de renda da conta na granularidade e janela de meses especificadas.`
 - **`inputSchema`:**
   - `tipo` (`string`, optional, `enum: ['pnl', 'renda', 'ambos']`, default `'ambos'`): `Tipo de métrica desejada: 'pnl', 'renda' ou 'ambos'.`
-  - `granularidade` (`string`, optional, `enum: ['resumo', 'diario', 'mensal', 'anual']`, default `'resumo'`): `Granularidade da série: 'resumo', 'diario', 'mensal' ou 'anual'.`
-  - `meses` (`integer`, optional, `minimum: 1`, `maximum: 120`, default `6`): `Janela de histórico em meses.`
+  - `granularidade` (`string`, optional, `enum: ['resumo', 'diario', 'mensal', 'anual']`, default `'resumo'`): `Granularidade da série: 'resumo', 'diario' (renda retorna account_proportional_income em % mensal), 'mensal' ou 'anual'.`
+  - `meses` (`integer`, optional, `minimum: 1`, `maximum: 120`, default `6`): `Janela de histórico em meses aplicada ao resumo de PnL (pnl_chart_data).`
+  - `page` (`integer`, optional, `minimum: 1`): `Número da página para tabelas paginadas (account_daily, account_monthly, account_yearly e renda).`
   - `required`: `[]`
 - **Endpoint Dispatch Matrix:**
 
@@ -226,7 +227,11 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
 | `'mensal'` | `GET /api/pnl/account_monthly/` | `GET /api/pnl/account_monthly_income/` | `{ pnl: account_monthly, renda: account_monthly_income }` |
 | `'anual'` | `GET /api/pnl/account_yearly/` | `GET /api/pnl/account_monthly_income/` | `{ pnl: account_yearly, renda: account_monthly_income }` |
 
-- **Query Parameter:** Pass `{ months: meses }` (with `meses` defaulting to `6`) on each `/api/pnl/*` request.
+- **Query Parameters & PII Stripping:**
+  - `GET /api/pnl/pnl_chart_data/`: pass `{ period: 'monthly', period_count: meses }` (default `meses = 6`).
+  - `GET /api/pnl/monthly_income_chart_data/`: no query parameters.
+  - `GET /api/pnl/account_*`: forward `{ page }` when `page` is provided (never `?months=`).
+  - Strip `account_user_email` PII from `account_daily`, `account_monthly`, and `account_yearly` records (array or DRF `{ results: [...] }`) without mutating numeric values.
 - When `tipo === 'pnl'` or `tipo === 'renda'`, return the raw upstream payload directly; when `tipo === 'ambos'`, return `{ tipo, granularidade, meses, pnl, renda }`.
 
 ### 3.9 `calcular_hedge_beta`

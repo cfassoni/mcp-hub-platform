@@ -301,8 +301,18 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
       pnl: fixtures['/api/pnl/pnl_chart_data/'],
       renda: fixtures['/api/pnl/monthly_income_chart_data/'],
     });
-    expect(requested).toContain('/api/pnl/pnl_chart_data/?months=6');
-    expect(requested).toContain('/api/pnl/monthly_income_chart_data/?months=6');
+    expect(requested).toContain('/api/pnl/pnl_chart_data/?period=monthly&period_count=6');
+    expect(requested).toContain('/api/pnl/monthly_income_chart_data/');
+    expect(requested.some((r) => r.includes('months='))).toBe(false);
+
+    const stripEmail = (payload: unknown): unknown =>
+      Array.isArray(payload)
+        ? payload.map((item) => {
+            const copy = { ...(item as Record<string, unknown>) };
+            delete copy.account_user_email;
+            return copy;
+          })
+        : payload;
 
     const matrix: ReadonlyArray<{
       granularidade: 'resumo' | 'diario' | 'mensal' | 'anual';
@@ -336,21 +346,30 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
         tipo: 'pnl',
         granularidade: entry.granularidade,
         meses: 12,
+        ...(entry.granularidade !== 'resumo' ? { page: 2 } : {}),
       });
       expect(resPnl.isError).toBeUndefined();
-      expect(requested).toContain(`${entry.pnlPath}?months=12`);
-      const expectedPnl = fixtures[entry.pnlPath];
+      expect(requested).toContain(
+        entry.granularidade === 'resumo'
+          ? `${entry.pnlPath}?period=monthly&period_count=12`
+          : `${entry.pnlPath}?page=2`,
+      );
+      const expectedPnl = stripEmail(fixtures[entry.pnlPath]);
       expect(resPnl.structuredContent).toEqual(
         Array.isArray(expectedPnl) ? { data: expectedPnl } : expectedPnl,
       );
+      expect((resPnl.content[0] as { text: string }).text).not.toContain('account_user_email');
 
       const resRenda = await pnlTool.execute({
         tipo: 'renda',
         granularidade: entry.granularidade,
         meses: 12,
+        ...(entry.granularidade !== 'resumo' ? { page: 2 } : {}),
       });
       expect(resRenda.isError).toBeUndefined();
-      expect(requested).toContain(`${entry.rendaPath}?months=12`);
+      expect(requested).toContain(
+        entry.granularidade === 'resumo' ? entry.rendaPath : `${entry.rendaPath}?page=2`,
+      );
       const expectedRenda = fixtures[entry.rendaPath];
       expect(resRenda.structuredContent).toEqual(
         Array.isArray(expectedRenda) ? { data: expectedRenda } : expectedRenda,
@@ -369,7 +388,28 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
         pnl: expectedPnl,
         renda: expectedRenda,
       });
+      expect((resAmbos.content[0] as { text: string }).text).not.toContain('account_user_email');
     }
+
+    // Paginated DRF { results: [...] } shape also strips account_user_email
+    const { client: pagedClient, discovery: pagedDiscovery } = createHarness(() =>
+      jsonResponse({
+        count: 1,
+        next: null,
+        previous: null,
+        results: [{ date: '2026-11-29', daily_pnl: 350.75, account_user_email: 'a@b.com' }],
+      }),
+    );
+    const pagedRes = await getTool(
+      createFiaInvestTools(pagedClient, pagedDiscovery),
+      'consultar_pnl_e_renda',
+    ).execute({ tipo: 'pnl', granularidade: 'diario', page: 1 });
+    expect(pagedRes.structuredContent).toEqual({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [{ date: '2026-11-29', daily_pnl: 350.75 }],
+    });
   });
 
   it('resolves nearest expiration_date dynamically and forwards monitor & strategy builder payloads', async () => {
@@ -574,6 +614,7 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
       { tool: 'consultar_pnl_e_renda', args: { granularidade: 'semanal' } },
       { tool: 'consultar_pnl_e_renda', args: { meses: 0 } },
       { tool: 'consultar_pnl_e_renda', args: { meses: 121 } },
+      { tool: 'consultar_pnl_e_renda', args: { page: 0 } },
       { tool: 'consultar_eventos_posicao', args: { apenas_pendentes: 'false' } },
       { tool: 'consultar_eventos_posicao', args: { ticker: '' } },
       { tool: 'consultar_historico_operacoes', args: { limite: 200 } },

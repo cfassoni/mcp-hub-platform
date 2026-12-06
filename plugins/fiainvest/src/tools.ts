@@ -212,6 +212,27 @@ function extractFirstAccountId(payload: unknown): string | null {
     : null;
 }
 
+function omitAccountUserEmail(record: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...record };
+  delete copy.account_user_email;
+  return copy;
+}
+
+function stripAccountUserEmail(payload: unknown): unknown {
+  if (Array.isArray(payload)) {
+    return payload.map((item) => (isPlainRecord(item) ? omitAccountUserEmail(item) : item));
+  }
+  if (isPlainRecord(payload) && Array.isArray(payload.results)) {
+    return {
+      ...payload,
+      results: payload.results.map((item) =>
+        isPlainRecord(item) ? omitAccountUserEmail(item) : item,
+      ),
+    };
+  }
+  return payload;
+}
+
 function optionalTrimmedString(value: unknown): string | undefined {
   return typeof value === 'string' ? value.trim() : undefined;
 }
@@ -453,14 +474,21 @@ const TOOL_SPECS: readonly ToolSpec[] = [
           type: 'string',
           enum: ['resumo', 'diario', 'mensal', 'anual'],
           default: 'resumo',
-          description: "Granularidade da série: 'resumo', 'diario', 'mensal' ou 'anual'.",
+          description:
+            "Granularidade da série: 'resumo', 'diario' (renda retorna account_proportional_income em % mensal), 'mensal' ou 'anual'.",
         },
         meses: {
           type: 'integer',
           minimum: 1,
           maximum: 120,
           default: 6,
-          description: 'Janela de histórico em meses.',
+          description: 'Janela de histórico em meses aplicada ao resumo de PnL (pnl_chart_data).',
+        },
+        page: {
+          type: 'integer',
+          minimum: 1,
+          description:
+            'Número da página para tabelas paginadas (account_daily, account_monthly, account_yearly e renda).',
         },
       },
       required: [],
@@ -471,18 +499,26 @@ const TOOL_SPECS: readonly ToolSpec[] = [
       const granularidade = (args.granularidade as PnlGranularity | undefined) ?? 'resumo';
       const meses = (args.meses as number | undefined) ?? 6;
       const endpoints = PNL_ENDPOINTS[granularidade];
-      const query: FiaInvestQueryParams = { months: meses };
+      const pageQuery: FiaInvestQueryParams | undefined =
+        args.page !== undefined ? { page: args.page as number } : undefined;
+      const pnlQuery: FiaInvestQueryParams | undefined =
+        granularidade === 'resumo' ? { period: 'monthly', period_count: meses } : pageQuery;
+      const rendaQuery: FiaInvestQueryParams | undefined =
+        granularidade === 'resumo' ? undefined : pageQuery;
+
+      const fetchPnl = async (): Promise<unknown> =>
+        stripAccountUserEmail(await client.get(endpoints.pnl, pnlQuery, signal));
 
       if (tipo === 'pnl') {
-        return client.get(endpoints.pnl, query, signal);
+        return fetchPnl();
       }
       if (tipo === 'renda') {
-        return client.get(endpoints.renda, query, signal);
+        return client.get(endpoints.renda, rendaQuery, signal);
       }
 
       const [pnl, renda] = await Promise.all([
-        client.get(endpoints.pnl, query, signal),
-        client.get(endpoints.renda, query, signal),
+        fetchPnl(),
+        client.get(endpoints.renda, rendaQuery, signal),
       ]);
       return { tipo, granularidade, meses, pnl, renda };
     },
