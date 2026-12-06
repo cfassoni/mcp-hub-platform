@@ -15,6 +15,8 @@
 - **Direct Action Starts:** Jump directly into the file diff, command execution, or structured proposal from the first character.
 - **No Self-Recap:** Never summarize what you just did unless explicitly requested. Deliver output and stop.
 - **Concise Failure Modes:** State root cause and proposed fix in 1–2 sentences, not narrative prose.
+- **Action-First & Debug Continuity:** When investigating a reported bug, diagnose and apply low-risk reversible fixes end-to-end without unnecessary confirmation pauses; keep active debug logs/compose running until live validation passes.
+- **Clickable Links:** Always format file references (`[name](file:///abs/path#L1-L2)`) and web/PR/issue URLs as clickable markdown links in chat.
 
 ## Product Owner Interface & Decision Dossier Protocol
 
@@ -34,7 +36,7 @@ Classified once at intake; determines applicable gates. Default to **Standard** 
 
 | Tier | Definition | Examples | Gates Applied |
 | :--- | :--- | :--- | :--- |
-| **Trivial** | Single-module, no public API/behavior change, no new test surface. | Typo, comment, doc string, dependency patch, lint fix. | Skip spec (§3) and QA red-test. Single agent runs Steps 3–5 in role order (Coder → Reviewer → Security). One-line `docs/log.md` entry. Branch per §2. Autonomous commit, push, and PR creation; human merge gate applies. |
+| **Trivial** | Single-module, no public API/behavior change, no new test surface. | Typo, comment, doc string, dependency patch, lint fix. | Skip spec (§3) and QA red-test. Single agent runs Steps 3–5 in role order (Coder → Reviewer → Security). Omit `docs/log.md`. Branch per §2. Autonomous commit, push, and PR creation; human merge gate applies. |
 | **Standard** | Bounded change to one module/feature, or cross-module change using existing unchanged public contracts/schemas/auth boundaries. | Bug fix with repro, small endpoint, tested refactor, cross-module wiring on frozen interfaces. | Compact single-agent TDD pipeline (§5): inline micro-spec in `docs/backlog.md` (no blocking halt) → QA red-test → Coder green → Audit/Ship. `npm run gate` enforces lint, format, typecheck, and coverage policy (§1). Autonomous commit, push, and PR creation; human merge gate applies. |
 | **Complex** | New architecture, new public contract/schema change, or touching auth/data/security boundaries. | New service, breaking API change, migration, stateful writes, OAuth/crypto/SSRF boundary. | Multi-agent pipeline (§5) via native isolation (`define_subagent`, `invoke_subagent`, `swarm`, or on-demand `run_workflow`). Standalone spec under `docs/architecture/`. Human spec approval mandatory only for new public contracts, schema/auth/security boundary changes, or undefined UX; otherwise Architect sign-off suffices. Autonomous commit, push, and PR creation; human merge gate applies. |
 
@@ -46,7 +48,7 @@ Classified once at intake; determines applicable gates. Default to **Standard** 
 - **Goal-Driven & Verification Evidence:** Write reproducible failing tests before fixing bugs or implementing behavior (Standard/Complex). Every completion requires: (a) failing test output pre-fix, (b) passing test output post-fix, (c) verification via `npm run gate` (`lint`, `format:check`, `typecheck`, `test:coverage`).
   - **Coverage Policy:** **100% statement coverage** is mandatory on changed modules in `packages/*`, `apps/mcp-gateway`, and `plugins/*`. In `apps/hub-web`, enforce 100% statement coverage on business logic/helpers plus critical flow tests without forcing artificial 100% coverage on purely presentational markup.
   - `/* v8 ignore next */` is permitted **only** for unreachable defensive or runtime-specific branches and MUST carry a brief inline comment explaining why. Docs-only tasks explicitly state "no test surface".
-- **Isomorphic Runtime Portability & Monorepo:** Organize the repository using `npm workspaces` (`apps/*`, `packages/*`, `plugins/*`). Write platform core, gateway, and plugins in TypeScript using Web Standards (`Request`/`Response`, `fetch`, `crypto.subtle`) and abstracted persistence (`IStorageDriver`), targeting **Docker (Node.js 26 + `node:sqlite`)** and **Cloudflare Workers (D1)** without rewriting business logic (preserving portability to other Web-Standard runtimes).
+- **Isomorphic Runtime Portability & Monorepo:** Organize the repository using `npm workspaces` (`apps/*`, `packages/*`, `plugins/*`). Write platform core, gateway, and plugins in TypeScript using Web Standards (`Request`/`Response`, `fetch`, `crypto.subtle`) and abstracted persistence (`IStorageDriver`), targeting **Docker (Node.js 26 + `node:sqlite`, `docker-compose.yaml`)** and **Cloudflare Workers (D1)** without rewriting business logic.
 - **Upstream Fidelity & Error Handling:** Retain sanitized upstream error bodies in `UpstreamClientError` (never leaking passwords, JWTs, Bearer tokens, or session data). When upstream endpoints require parameters that are optional in MCP tools, resolve them dynamically via upstream discovery endpoints rather than synthetic guessing. Support transparent upstream token refresh on HTTP `401` where applicable, and enforce explicit upstream HTTP timeouts (`AbortSignal.timeout(30_000)` minimum on heavy analytical endpoints).
 
 ## 2. Git & Governance Gates
@@ -63,7 +65,7 @@ Classified once at intake; determines applicable gates. Default to **Standard** 
 - **CI/CD:** Never loop or poll pipelines. Open the PR after local gates pass and deliver the PR link; the human reviews CI status at merge time.
 - **Rollback:** If `main` breaks, revert via `revert/*` branch with plain `git revert`, treated as Trivial tier.
 - **Consolidated PR Invariant:** All artifacts (code, tests, specs, `docs/log.md`, `docs/backlog.md`) MUST be authored and committed strictly inside the feature branch as a single PR. Never edit `main` post-merge.
-- **Single-Issue PR Invariant:** Exactly 1 issue/task per branch and PR. Stacking or bundling unrelated features, chores, or fixes into an active branch is strictly prohibited. PRs must be atomic and focused (target ≤200–400 lines diff); PR body MUST include `Closes #<issue>` for automated lifecycle closure.
+- **Single-Issue PR Invariant:** Exactly 1 issue, task, or reported incident per branch and PR (coupled fixes uncovered while investigating a single bug belong in the same PR; unrelated features/chores belong on separate branches). PRs must be atomic (target ≤200–400 lines diff) and include `Closes #<issue>` when closing an issue.
 - **Proactive Scope Guardrail (Agent Intercession):** If the PO requests or proposes bundling an unrelated topic, chore, or issue into an active branch, the autonomous agent MUST proactively intercede before making changes: alert the PO that bundling violates the Single-Issue PR Invariant, and propose addressing it on its own independent branch off `main`.
 - **Wrap-Up:** Return to clean `main` (`checkout`, `pull`, delete feature branch). Verify pristine `git status`.
 
@@ -73,7 +75,7 @@ Classified once at intake; determines applicable gates. Default to **Standard** 
 - **Micro-Spec Checklist (<50 lines):** (1) Scope & Explicit Non-Scope, (2) Input/Output Contract, (3) Invariants & Failure Modes, (4) Verification Criteria.
 - **Spec Location:** Standard tier: authored in the task's `docs/backlog.md` entry (no blocking human halt; proceeds directly to TDD). Complex tier: standalone spec under `docs/architecture/` (human spec approval required before Step 2 only when introducing new public contracts, schema/auth/security boundary changes, or undefined UX; otherwise Architect sign-off suffices). Specs never live only in chat or PR body.
 - **Contract Freeze & Clarification Loop:** Code logic must match the frozen contract and `docs/rules/core-invariants.md`. If Coder finds a spec ambiguous, escalate to Architect (not PO); Architect clarifies in writing under `docs/`.
-- **Audit Logging:** Log to `docs/log.md` on page creation, deprecation, or milestone releases (Complex = narrative; Standard/Trivial = one line).
+- **Audit Logging:** Log to `docs/log.md` ONLY for **Complex tier**, ADRs, deprecations, or milestone releases. `Standard` and `Trivial` PRs omit `docs/log.md` (relying on Conventional Commits and PR history) to avoid merge conflicts across parallel PRs.
 - **ADR Invariant:** All ADRs under `docs/architecture/decisions/` MUST follow `adr-XXXX-slug.md`.
 
 ## 4. Skills
@@ -97,7 +99,7 @@ Classified once at intake; determines applicable gates. Default to **Standard** 
 | **2. Test** | QA | Isolated subagent (`EnableWriteTools: true`) | Spec OK | Failing tests in workspace test suites (using real fixtures where applicable). | Reproducible red test proving missing/broken behavior against frozen spec. |
 | **3. Code** | Coder | Subagent or `swarm` (`workspace: "share"`) | Red test | Surgical implementation in `apps/`, `packages/`, or `plugins/`. | Clean build & `npm run gate` pass (lint, format, typecheck, coverage policy per §1). |
 | **4. Audit** | Reviewer | Read-only subagent (`EnableWriteTools: false`) | Green build | Read-only diff audit against spec, `docs/rules/core-invariants.md`, and `/* v8 ignore */` justification + PR draft. | Zero overengineering; zero upstream contract violations; spec compliance. |
-| **5. Ship** | Security | Subagent (audit + ship) | Audit OK | Security scans + `docs/log.md` + `docs/backlog.md` + commit, push, PR (`--body-file`). | **Human PR merge** (ALL tiers, §2 Hard Stop). |
+| **5. Ship** | Security | Subagent (audit + ship) | Audit OK | Security scans + `docs/backlog.md` (+ `docs/log.md` for Complex/milestones) + commit, push, PR (`--body-file`). | **Human PR merge** (ALL tiers, §2 Hard Stop). |
 
 - **Security Scans Minimum Set:** (a) secrets, tokens, encryption keys, and PII scanning across git diff, commit messages, PR title, and PR body, (b) dependency/SCA check (`npm audit` or equivalent) on changed manifests, (c) SAST if configured in CI. State missing tools explicitly.
 - **Execution & Halts:** Halt points: Step 1 (**Human spec approval** — Complex tier only when introducing new public contracts, schema/auth/security boundaries, or undefined UX) and Step 5 (**Human PR merge** for ALL tiers).
