@@ -1,6 +1,6 @@
-# Architecture & Contract Specification: FIA Invest 13 Operational & Analytical Tools (`TSK-04.4` / #50)
+# Architecture & Contract Specification: FIA Invest 14 Operational & Analytical Tools (`TSK-04.4` / #50, `TSK-04.13` / #81)
 
-- **Task:** `TSK-04.4` (GitHub Issue `#50`)
+- **Task:** `TSK-04.4` (GitHub Issue `#50`), extended by `TSK-04.13` (GitHub Issue `#81`)
 - **Tier:** Complex (`AGENTS.md §0`)
 - **Status:** Accepted (Approved by PO on 2026-12-02)
 - **Target Workspace:** `plugins/fiainvest` (`@mcphub/plugin-fiainvest`)
@@ -21,11 +21,11 @@
 
 ### 1.1 Scope
 
-Defines the 13 operational and analytical MCP tools for `@mcphub/plugin-fiainvest` in `plugins/fiainvest/src/tools.ts` (and re-exported from `plugins/fiainvest/src/index.ts`) using strictly Web Standards (`URL`, `AbortSignal`, `JSON`, `RegExp`) with zero `node:*`, zero `process.env`, zero `Buffer`, and zero `/* v8 ignore */`:
+Defines the 14 operational and analytical MCP tools for `@mcphub/plugin-fiainvest` in `plugins/fiainvest/src/tools.ts` (and re-exported from `plugins/fiainvest/src/index.ts`) using strictly Web Standards (`URL`, `AbortSignal`, `JSON`, `RegExp`) with zero `node:*`, zero `process.env`, zero `Buffer`, and zero `/* v8 ignore */`:
 
 1. **Tool Registry & Factory (`plugins/fiainvest/src/tools.ts`):**
-   - Exports `FIAINVEST_TOOL_NAMES` (ordered `readonly` tuple of all 13 `pt-BR` tool names), `FiaInvestToolName`, and `createFiaInvestTools(client, discovery, signal?)`.
-   - Implements all 13 read-only/analytical `ToolDefinition`s with `pt-BR` titles, descriptions, and JSON Schema property descriptions (`AGENTS.md` User-Facing Surface Exception).
+   - Exports `FIAINVEST_TOOL_NAMES` (ordered `readonly` tuple of all 14 `pt-BR` tool names), `FiaInvestToolName`, and `createFiaInvestTools(client, discovery, signal?)`.
+   - Implements all 14 read-only/analytical `ToolDefinition`s with `pt-BR` titles, descriptions, and JSON Schema property descriptions (`AGENTS.md` User-Facing Surface Exception).
 2. **Dynamic Discovery Integration:**
    - Resolves optional `nome_carteira` via `discovery.resolveWallet(nome_carteira, { signal })`.
    - Resolves optional `expiration_date` via `discovery.resolveNearestExpirationDate(undefined, { signal })`.
@@ -69,6 +69,7 @@ export const FIAINVEST_TOOL_NAMES = [
   'consultar_historico_operacoes',
   'consultar_alocacao_carteiras',
   'simular_estrutura_opcoes',
+  'consultar_posicoes_carteira',
 ] as const;
 
 export type FiaInvestToolName = (typeof FIAINVEST_TOOL_NAMES)[number];
@@ -91,7 +92,7 @@ export type { FiaInvestToolName } from './tools.js';
 
 ### 2.3 Shared Tool Result & Annotation Invariants
 
-1. **MCP `ToolAnnotations`:** Every one of the 13 tools MUST declare:
+1. **MCP `ToolAnnotations`:** Every one of the 14 tools MUST declare:
    ```ts
    annotations: {
      title: '<pt-BR title>',
@@ -101,7 +102,7 @@ export type { FiaInvestToolName } from './tools.js';
      openWorldHint: true,
    }
    ```
-   - *Rationale:* `simular_estrutura_opcoes` executes an HTTP `POST` to `/api/options_income/option_strategy_builder/` strictly as a stateless analytical simulation with zero database writes or side effects; therefore `readOnlyHint: true` and `idempotentHint: true` apply to all 13 tools.
+   - *Rationale:* `simular_estrutura_opcoes` executes an HTTP `POST` to `/api/options_income/option_strategy_builder/` strictly as a stateless analytical simulation with zero database writes or side effects; therefore `readOnlyHint: true` and `idempotentHint: true` apply to all 14 tools.
 2. **Pass-Through `ToolResult` Formatting:**
    - `content`: `[{ type: 'text', text: JSON.stringify(payload) }]` preserving every upstream field, key, and numerical value verbatim without rounding, renaming, or synthesizing ghost fields.
    - `structuredContent`:
@@ -111,7 +112,7 @@ export type { FiaInvestToolName } from './tools.js';
 
 ---
 
-## 3. Exact Contract for the 13 Operational & Analytical Tools
+## 3. Exact Contract for the 14 Operational & Analytical Tools
 
 All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: false` so unexpected client parameters are rejected deterministically.
 
@@ -318,6 +319,12 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
   4. `const data = await client.post('/api/options_income/option_strategy_builder/', body, signal);`
   5. Return pass-through `ToolResult`.
 
+### 3.14 `consultar_posicoes_carteira` (`TSK-04.13` / #81)
+
+- **Title (`pt-BR`):** `Consultar Posições e Custódia da Carteira`
+- **Description (`pt-BR`):** `Consulta posições em custódia (ações, opções e caixa) de uma carteira específica ou o consolidado da conta FIA Invest.`
+- **Full Contract:** Defined in [`docs/architecture/fiainvest-posicoes-carteira.md`](./fiainvest-posicoes-carteira.md) (dual-mode execution: wallet-scoped via `GET /api/wallet/wallets/:id/` + `GET /api/wallet/hierarchical_positions/:id/` when `nome_carteira` is provided, or account-wide consolidated via `GET /api/wallet/wallets/simplified_list/` + `GET /api/wallet/current_positions/` + `GET /api/wallet/account_open_options_positions/` when omitted).
+
 ---
 
 ## 4. Invariants, Validation & Failure Modes
@@ -370,7 +377,7 @@ Every `execute(args)` call MUST validate `args` before invoking `client` or `dis
 
 1. **Test Suite (`plugins/fiainvest/test/tools.test.ts`):**
    - Uses offline DRF JSON fixtures under `plugins/fiainvest/test/fixtures/` with mocked `fetchFn` on `createFiaInvestClient` and `createFiaInvestDiscovery`.
-   - Covers all 13 tools:
+   - Covers all 14 tools:
      - Metadata & `ToolAnnotations` (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true`, `pt-BR` names/descriptions).
      - Happy paths with default parameters and explicit parameters (including all `tipo` x `granularidade` combinations in `consultar_pnl_e_renda`, array vs object `structuredContent` wrapping, dynamic wallet resolution, dynamic nearest expiration resolution, and `consultar_alocacao_carteiras` account ID lookup).
      - Validation error paths (`isError: true`, zero upstream `fetch` calls) for unknown keys, non-object args, missing required fields, invalid `YYYY-MM-DD`, out-of-range integers, invalid enums, and invalid `options_list`.

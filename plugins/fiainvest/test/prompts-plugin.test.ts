@@ -220,7 +220,7 @@ describe('TSK-04.5 Guided Prompts & IMcpPlugin Assembly', () => {
       ...validCtx,
       credentials: { access: 'synthetic-access-token-v2', refresh: 'synthetic-refresh-token-v2' },
     });
-    expect(tools).toHaveLength(13);
+    expect(tools).toHaveLength(14);
     const exerciseTool = tools.find((t) => t.name === 'consultar_exercicio_opcoes')!;
     const toolRes = await exerciseTool.execute({});
     expect(toolRes.isError).toBeUndefined();
@@ -231,7 +231,7 @@ describe('TSK-04.5 Guided Prompts & IMcpPlugin Assembly', () => {
       ...validCtx,
       credentials: { access: 'synthetic-access-token-v2', refresh: '' },
     });
-    expect(emptyRefreshTools).toHaveLength(13);
+    expect(emptyRefreshTools).toHaveLength(14);
   });
 
   it('keeps plugins/fiainvest/src/{prompts,plugin}.ts free of node:*, process.env, Buffer, and /* v8 ignore */', () => {

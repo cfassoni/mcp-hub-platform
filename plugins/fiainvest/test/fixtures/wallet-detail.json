@@ -1,0 +1,21 @@
+{
+  "id": "201a2745-be0d-4c73-9a86-6c1468aa2a80",
+  "name": "BTG Ações",
+  "code": "BTG_ACOES",
+  "percentage_targeted": "60.00",
+  "is_active": true,
+  "wallet_automation_algorithm": "ciclo_premios",
+  "wallet_details": {
+    "wallet_type": "stocks",
+    "broker": "BTG Pactual",
+    "currency": "BRL",
+    "total_equity": 150000.0,
+    "available_cash": 12500.0
+  },
+  "wallet_parameters": {
+    "max_risk_per_operation": 2.5,
+    "rebalance_threshold": 5.0
+  },
+  "wallet_actions": [],
+  "account": "1001"
+}
