@@ -88,6 +88,7 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
       expect(tool.annotations).toEqual({
         title: tool.title,
         readOnlyHint: true,
+        destructiveHint: false,
         idempotentHint: true,
         openWorldHint: true,
       });

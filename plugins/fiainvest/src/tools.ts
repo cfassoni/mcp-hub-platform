@@ -650,6 +650,7 @@ export function createFiaInvestTools(
     annotations: {
       title: spec.title,
       readOnlyHint: true,
+      destructiveHint: false,
       idempotentHint: true,
       openWorldHint: true,
     },

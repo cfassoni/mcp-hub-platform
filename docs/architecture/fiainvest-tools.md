@@ -96,6 +96,7 @@ export type { FiaInvestToolName } from './tools.js';
    annotations: {
      title: '<pt-BR title>',
      readOnlyHint: true,
+     destructiveHint: false,
      idempotentHint: true,
      openWorldHint: true,
    }
@@ -354,7 +355,7 @@ Every `execute(args)` call MUST validate `args` before invoking `client` or `dis
 1. **Test Suite (`plugins/fiainvest/test/tools.test.ts`):**
    - Uses offline DRF JSON fixtures under `plugins/fiainvest/test/fixtures/` with mocked `fetchFn` on `createFiaInvestClient` and `createFiaInvestDiscovery`.
    - Covers all 13 tools:
-     - Metadata & `ToolAnnotations` (`readOnlyHint: true`, `idempotentHint: true`, `openWorldHint: true`, `pt-BR` names/descriptions).
+     - Metadata & `ToolAnnotations` (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true`, `pt-BR` names/descriptions).
      - Happy paths with default parameters and explicit parameters (including all `tipo` x `granularidade` combinations in `consultar_pnl_e_renda`, array vs object `structuredContent` wrapping, dynamic wallet resolution, dynamic nearest expiration resolution, and `consultar_alocacao_carteiras` account ID lookup).
      - Validation error paths (`isError: true`, zero upstream `fetch` calls) for unknown keys, non-object args, missing required fields, invalid `YYYY-MM-DD`, out-of-range integers, invalid enums, and invalid `options_list`.
      - Upstream failure paths (`UpstreamClientError`, empty accounts list in `consultar_alocacao_carteiras`, and unexpected non-`UpstreamClientError` errors) returning sanitized `ToolResult { isError: true }`.
