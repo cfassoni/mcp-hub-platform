@@ -134,10 +134,11 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
 - **`inputSchema`:**
   - `apenas_nao_lidas` (`boolean`, optional, default `true`): `Quando verdadeiro, retorna apenas notificações não lidas.`
   - `limite` (`integer`, optional, `minimum: 1`, `maximum: 100`, default `10`): `Quantidade máxima de notificações retornadas por página.`
+  - `page` (`integer`, optional, `minimum: 1`, default `1`): `Número da página para resultados paginados (inicia em 1).`
   - `required`: `[]`
 - **Execution Flow:**
   1. Resolve `apenasNaoLidas = args.apenas_nao_lidas ?? true` and `limite = args.limite ?? 10`.
-  2. Build query: `{ page_size: limite, ...(apenasNaoLidas ? { type: 'unread' } : {}) }`.
+  2. Build query: `{ page_size: limite, ...(apenasNaoLidas ? { type: 'unread' } : {}), ...(page !== undefined ? { page } : {}) }`.
   3. `const data = await client.get('/api/user/communications/', query, signal);`
   4. Return pass-through `ToolResult`.
 
@@ -163,9 +164,11 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
   - `ibov` (`boolean`, optional): `Filtrar ativos pertencentes ao índice IBOV.`
   - `smll` (`boolean`, optional): `Filtrar ativos pertencentes ao índice SMLL.`
   - `ticker` (`string`, optional, `minLength: 1`): `Filtrar por código do ativo (ex.: PETR4).`
+  - `page` (`integer`, optional, `minimum: 1`, default `1`): `Número da página para resultados paginados (inicia em 1).`
+  - `limite` (`integer`, optional, `minimum: 1`, `maximum: 100`): `Quantidade máxima de itens retornados por página (1 a 100).`
   - `required`: `[]`
 - **Execution Flow:**
-  1. Build query including only defined filters: serialize boolean `idiv`, `market_maker`, `ibov`, `smll` to `1` / `0`, and map trimmed `ticker` to `code`.
+  1. Build query including only defined filters: serialize boolean `idiv`, `market_maker`, `ibov`, `smll` to `1` / `0`, map trimmed `ticker` to `code`, forward `page`, and map `limite` to `page_size`.
   2. `const data = await client.get('/api/plurii_ia/ranking_ia_sharpe/', query, signal);`
   3. Return pass-through `ToolResult`.
 
@@ -255,9 +258,11 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
 - **`inputSchema`:**
   - `ticker` (`string`, optional, `minLength: 1`): `Filtrar eventos por código do ativo (ex.: BBAS3).`
   - `apenas_pendentes` (`boolean`, optional, default `false`): `Quando verdadeiro, filtra apenas eventos pendentes de pagamento/liquidação.`
+  - `page` (`integer`, optional, `minimum: 1`, default `1`): `Número da página para resultados paginados (inicia em 1).`
+  - `limite` (`integer`, optional, `minimum: 1`, `maximum: 100`): `Quantidade máxima de itens retornados por página (1 a 100).`
   - `required`: `[]`
 - **Execution Flow:**
-  1. Build query: `{ ...(trimmedTicker ? { ticker: trimmedTicker } : {}), ...(apenas_pendentes ? { status: 'pending' } : {}) }`.
+  1. Build query: `{ ...(trimmedTicker ? { ticker: trimmedTicker } : {}), ...(apenas_pendentes ? { status: 'pending' } : {}), ...(page !== undefined ? { page } : {}), ...(limite !== undefined ? { page_size: limite } : {}) }`.
   2. `const data = await client.get('/api/wallet/position_events/', query, signal);`
   3. Return pass-through `ToolResult`.
 
@@ -268,10 +273,11 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
 - **`inputSchema`:**
   - `ticker` (`string`, optional, `minLength: 1`): `Filtrar operações por código do ativo (ex.: ITUB4).`
   - `limite` (`integer`, optional, `minimum: 1`, `maximum: 100`, default `20`): `Quantidade máxima de operações retornadas por página.`
+  - `page` (`integer`, optional, `minimum: 1`, default `1`): `Número da página para resultados paginados (inicia em 1).`
   - `required`: `[]`
 - **Execution Flow:**
   1. Resolve `limite = args.limite ?? 20`.
-  2. Build query: `{ page_size: limite, ...(trimmedTicker ? { ticker: trimmedTicker } : {}) }`.
+  2. Build query: `{ page_size: limite, ...(trimmedTicker ? { ticker: trimmedTicker } : {}), ...(page !== undefined ? { page } : {}) }`.
   3. `const data = await client.get('/api/wallet/stock_operations/', query, signal);`
   4. Return pass-through `ToolResult`.
 
