@@ -328,3 +328,65 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 4. **Verification Criteria:**
    - Pre-fix `npm test` fails reproducibly on `test/ci-workflow.test.ts` while `.github/workflows/ci.yml` is absent.
    - Post-fix `npm run build` and `npm run gate` exit `0` with all suites passing and `100%` statement coverage.
+
+---
+
+## Epic 07 — FIA Invest QA Remediation & Hardening (Phase 4)
+
+> **Source & PO Decisions (2026-12-06):** Distilled from `relatorio_tecnico_de_qa_mcp_fia_invest.md` + 20 HAR captures.
+> - **Dossier #1 (`[BUG-04]`):** Option A — native `0–100` delta scale (`minimum: 0, maximum: 100`), no heuristic auto-scaling.
+> - **Dossier #2 (`[BUG-05]`):** Option A — authentic upstream query params only (zero `?months=` ghost param, zero client-side array slicing).
+> - **Dossier #3 (`[DATA-01]`):** Strip `account_user_email` PII (`core-invariants.md §4`); keep `http://` `next`/`previous` links, `gamma_display`, and orphan `0%` UUID verbatim (`core-invariants.md §5` Won't Fix).
+
+| ID | Task | Tier | Status | Dependencies | Acceptance Criteria (DoD) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **TSK-04.6** (#74) | `[MCP-01]` Set `destructiveHint: false` on All Read-Only Tools | Trivial | todo | TSK-04.4 | `annotations.destructiveHint: false` on all 13 tools in `plugins/fiainvest/src/tools.ts`; `docs/architecture/fiainvest-tools.md` §2.3 & tests updated; `npm run gate` green. |
+| **TSK-04.7** (#75) | `[BUG-03a]` Surface Sanitized Upstream `4xx` Error Bodies | Standard | todo | TSK-04.4 | `toExecutionErrorResult` surfaces bounded (`<= 1000` chars), non-HTML, `sanitizeUpstreamText`-scrubbed `sanitizedBody` on `4xx` while keeping `5xx` opaque; 100% coverage. |
+| **TSK-04.8** (#76) | `[BUG-01/02]` Fix `consultar_ranking_ia` Boolean & `ticker` Filters | Standard | todo | TSK-04.4 | Serializes `idiv`, `market_maker`, `ibov`, `smll` booleans to `1`/`0` and maps `ticker` -> `code` on `GET /api/plurii_ia/ranking_ia_sharpe/`; 100% coverage. |
+| **TSK-04.9** (#77) | `[BUG-04]` Enforce `0–100` Delta Bounds in `consultar_monitor_opcoes` | Standard | todo | TSK-04.4 | `minimum: 0`, `maximum: 100` on `lower_delta`/`upper_delta`, `maximum` enforced in `validateField`, rejects `lower_delta > upper_delta`, explicit `pt-BR` scale docs; 100% coverage. |
+| **TSK-04.10** (#78) | `[BUG-05/DATA-01a]` Authentic PnL Params & Strip `account_user_email` | Standard | todo | TSK-04.4 | Removes `?months=`, sends `period=monthly&period_count=meses` to `pnl_chart_data`, adds `page` (`>= 1`) to `account_*` tables, strips `account_user_email` PII; 100% coverage. |
+| **TSK-04.11** (#79) | `[MCP-02]` Add `page` & `limite` Pagination Across Paginated Tools | Standard | todo | TSK-04.4 | Exposes optional `page` (`>= 1`) on `consultar_notificacoes`, `consultar_historico_operacoes`, `consultar_eventos_posicao`, `consultar_ranking_ia` (+ `limite` on last two); 100% coverage. |
+| **TSK-04.12** (#80) | `[BUG-03b]` `simular_estrutura_opcoes` Body, Leg Schema & Live Probe | Standard | todo | TSK-04.7 | Live `@modelcontextprotocol/inspector` probe on `mcphub-local` confirms `options_list[]` DRF serializer fields (+ `communications`/`position_events` filters); fixes `amount`/`asset_ratio`/`consider_base_ticker_cost`, `items.properties`/`required`, and recursive leg validation; 100% coverage. |
+| **TSK-04.13** (#81) | `[FEAT-01]` Add `consultar_posicoes_carteira` Custody Tool | Complex | todo | TSK-04.4 | Standalone spec `docs/architecture/fiainvest-posicoes-carteira.md` (PO approval gate) + 14th tool using `wallets/{id}/` + `hierarchical_positions/{id}/` (wallet mode) and `simplified_list` + `current_positions` + `account_open_options_positions` (account mode); 100% coverage. |
+
+### Micro-Spec: `TSK-04.7` (#75) — Surface Sanitized Upstream `4xx` Error Bodies
+
+1. **Scope & Explicit Non-Scope:** *Scope:* Update `toExecutionErrorResult` in `plugins/fiainvest/src/tools.ts`, `docs/architecture/fiainvest-tools.md` §4.2, and `plugins/fiainvest/test/tools.test.ts`. *Non-Scope:* `FiaInvestClient` (`client.ts`), `5xx` error bodies, or HTML error pages.
+2. **Input/Output Contract:** When `error instanceof UpstreamClientError`, `error.status >= 400 && error.status < 500`, and `error.sanitizedBody` is non-empty and not HTML (`!/^\s*<(?:!doctype|html)\b/i.test(body)`), return `${sanitizeUpstreamText(error.message)} — ${detail}` where `detail = sanitizeUpstreamText(body.trim())` truncated to `1000` chars (`+ '...'`).
+3. **Invariants & Failure Modes:** Never leak secrets/JWTs (`sanitizeUpstreamText` applied), HTML pages, `5xx` upstream bodies, or non-`UpstreamClientError` stack traces.
+4. **Verification Criteria:** Red test in `tools.test.ts` covers JSON `400` surfacing, secret redaction, `>1000` char truncation, HTML `404` suppression, and `500` suppression; `npm run build` and `npm run gate` exit `0`.
+
+### Micro-Spec: `TSK-04.8` (#76) — Fix `consultar_ranking_ia` Boolean & `ticker` Filters
+
+1. **Scope & Explicit Non-Scope:** *Scope:* Query serialization in `consultar_ranking_ia` (`plugins/fiainvest/src/tools.ts`), `docs/architecture/fiainvest-tools.md` §3.4, and `tools.test.ts`. *Non-Scope:* Pagination (`TSK-04.11`) or new filters (`ibxx`, `status`, `date`).
+2. **Input/Output Contract:** Keep MCP `inputSchema` boolean types for `idiv`, `market_maker`, `ibov`, `smll`; serialize defined booleans as `1` or `0` in `FiaInvestQueryParams`; map trimmed `ticker` to `code` (`{ code: ticker }`).
+3. **Invariants & Failure Modes:** Undefined parameters are omitted; empty/whitespace `ticker` fails `minLength: 1` validation before upstream call.
+4. **Verification Criteria:** Red test asserts exact query string `?idiv=1&market_maker=1&ibov=0&smll=0&code=VALE3`; `npm run build` and `npm run gate` exit `0`.
+
+### Micro-Spec: `TSK-04.9` (#77) — Enforce `0–100` Delta Bounds in `consultar_monitor_opcoes`
+
+1. **Scope & Explicit Non-Scope:** *Scope:* `lower_delta`/`upper_delta` schema + cross-field validation in `plugins/fiainvest/src/tools.ts`, `docs/architecture/fiainvest-tools.md` §3.6 & §4.1, and `tools.test.ts`. *Non-Scope:* Heuristic `<= 1` scaling (explicitly rejected by PO Decision Dossier #1).
+2. **Input/Output Contract:** Set `minimum: 0`, `maximum: 100` on `lower_delta` and `upper_delta` with `pt-BR` descriptions explaining percentage-point scale (`20` = `0.20`, `60` = `0.60`) vs decimal response `delta`; enforce `schema.maximum` for `type: 'number'` in `validateField`; reject `lower_delta > upper_delta` with `isError: true`.
+3. **Invariants & Failure Modes:** Low-delta queries (`0.5`–`1`) pass through unchanged; out-of-range or inverted bounds fail locally with zero upstream requests.
+4. **Verification Criteria:** Red test covers `0.5`–`1` pass-through, `< 0` / `> 100` rejection, and `lower_delta > upper_delta` rejection; `npm run build` and `npm run gate` exit `0`.
+
+### Micro-Spec: `TSK-04.10` (#78) — Authentic PnL Params & Strip `account_user_email`
+
+1. **Scope & Explicit Non-Scope:** *Scope:* `consultar_pnl_e_renda` query mapping and PII scrubbing in `plugins/fiainvest/src/tools.ts`, `docs/architecture/fiainvest-tools.md` §3.8 & §4.2, `plugins/fiainvest/test/fixtures/{account-daily,account-monthly,account-yearly,pnl-chart-data}.json`, and `tools.test.ts`. *Non-Scope:* Client-side slicing of `monthly_income_chart_data` (rejected by PO Decision Dossier #2).
+2. **Input/Output Contract:** Remove `?months=` from all `/api/pnl/*` requests; pass `{ period: 'monthly', period_count: meses }` to `/api/pnl/pnl_chart_data/`; add optional `page` (`integer`, `minimum: 1`) forwarded to `/api/pnl/account_*` table endpoints; strip `account_user_email` from `account_daily`, `account_monthly`, and `account_yearly` records; clarify `pt-BR` descriptions (`meses` applies to `pnl_chart_data`, `account_proportional_income` is monthly `%`).
+3. **Invariants & Failure Modes:** Zero mutation of numeric values; `account_user_email` never appears in `content[0].text` or `structuredContent`.
+4. **Verification Criteria:** Red test asserts authentic query params, `page` forwarding, and absence of `account_user_email`; `npm run build` and `npm run gate` exit `0`.
+
+### Micro-Spec: `TSK-04.11` (#79) — Add `page` & `limite` Pagination Across Paginated Tools
+
+1. **Scope & Explicit Non-Scope:** *Scope:* Pagination parameters in `consultar_notificacoes`, `consultar_historico_operacoes`, `consultar_eventos_posicao`, and `consultar_ranking_ia` (`plugins/fiainvest/src/tools.ts`), `docs/architecture/fiainvest-tools.md`, and `tools.test.ts`. *Non-Scope:* Rewriting `http://` DRF `next`/`previous` URLs (kept verbatim per PO Decision Dossier #3).
+2. **Input/Output Contract:** Add optional `page` (`integer`, `minimum: 1`, default `1`) forwarded when defined to all 4 tools; add optional `limite` (`integer`, `minimum: 1`, `maximum: 100` -> `page_size`) to `consultar_eventos_posicao` and `consultar_ranking_ia`.
+3. **Invariants & Failure Modes:** `page < 1`, `limite < 1`/`> 100`, or non-integers fail validation (`isError: true`) with zero upstream requests.
+4. **Verification Criteria:** Red test covers `page=2`, `limite=50`, and invalid `page=0`; `npm run build` and `npm run gate` exit `0`.
+
+### Micro-Spec: `TSK-04.12` (#80) — `simular_estrutura_opcoes` Body, Leg Schema & Live Probe
+
+1. **Scope & Explicit Non-Scope:** *Scope:* Live `@modelcontextprotocol/inspector` probe on `mcphub-local` (confirming `options_list[]` DRF serializer fields + `communications` `type=all` & `position_events`/`stock_operations` filter behavior), updating `simular_estrutura_opcoes` (`plugins/fiainvest/src/tools.ts`), recursive object-array validation in `validateField`, `plugins/fiainvest/test/fixtures/option-strategy-builder.json`, `docs/architecture/fiainvest-tools.md`, and `tools.test.ts`. *Non-Scope:* Unrelated filter bugs (file separate issue if discovered).
+2. **Input/Output Contract:** Align request body with HAR (`amount`, `asset_ratio`, `consider_base_ticker_cost`, plus verified `options_list[]` leg properties/required keys and `expiration_date` if accepted); `validateField` validates each `options_list[i]` via `validateArgs` when `schema.items.properties` is defined.
+3. **Invariants & Failure Modes:** Malformed legs fail locally (`Argumentos inválidos: options_list[i]: ...`) with zero upstream calls.
+4. **Verification Criteria:** Red test covers full schema exposure, valid simulation body, and invalid leg rejection; `npm run build` and `npm run gate` exit `0`.
