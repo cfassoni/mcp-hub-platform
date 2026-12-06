@@ -1,17 +1,89 @@
 {
   "base_ticker": "PETR4",
   "expiration_date": "2026-12-18",
-  "net_premium": 1250.0,
-  "max_profit": 3750.0,
-  "max_loss": -1500.0,
-  "greeks": {
-    "delta": 0.22,
-    "gamma": 0.03,
-    "theta": -14.5,
-    "vega": 8.1
-  },
-  "payoff_curve": [
-    { "spot": 35.0, "pnl": -1500.0 },
-    { "spot": 40.0, "pnl": 3750.0 }
-  ]
+  "business_days": 10,
+  "asset_amount": 0,
+  "base_ticker_price": 41.78,
+  "scenario_results": [
+    {
+      "asset_price_variation": -0.1,
+      "asset_price": 37.602,
+      "asset_result": 0,
+      "option_result_list": [
+        {
+          "ticker": "PETRL501",
+          "option_type": "Call",
+          "exercise_price": 46.41,
+          "current_price": 0.1,
+          "acquisition_price": 10,
+          "strike_price_distance": 0.23424285942237094,
+          "exercise_result": 0,
+          "result": -10,
+          "amount": 100
+        },
+        {
+          "ticker": "PETRL489",
+          "option_type": "Call",
+          "exercise_price": 46.66,
+          "current_price": 0.08,
+          "acquisition_price": -8,
+          "strike_price_distance": 0.2408914419445772,
+          "exercise_result": 0,
+          "result": 8,
+          "amount": -100
+        }
+      ],
+      "total_result": -2
+    },
+    {
+      "asset_price_variation": 0.15,
+      "asset_price": 48.047,
+      "asset_result": 0,
+      "option_result_list": [
+        {
+          "ticker": "PETRL501",
+          "option_type": "Call",
+          "exercise_price": 46.41,
+          "current_price": 0.1,
+          "acquisition_price": 10,
+          "strike_price_distance": 0.03407080566944868,
+          "exercise_result": 163.7,
+          "result": 153.7,
+          "amount": 100
+        },
+        {
+          "ticker": "PETRL489",
+          "option_type": "Call",
+          "exercise_price": 46.66,
+          "current_price": 0.08,
+          "acquisition_price": -8,
+          "strike_price_distance": 0.028867567173808988,
+          "exercise_result": -138.7,
+          "result": -130.7,
+          "amount": -100
+        }
+      ],
+      "total_result": 23
+    }
+  ],
+  "options_list": [
+    {
+      "ticker": "PETRL501",
+      "ratio": 1,
+      "option_type": "Call",
+      "exercise_price": 46.41,
+      "current_price": 0.1,
+      "acquisition_cost": 10
+    },
+    {
+      "ticker": "PETRL489",
+      "ratio": -1,
+      "option_type": "Call",
+      "exercise_price": 46.66,
+      "current_price": 0.08,
+      "acquisition_cost": -8
+    }
+  ],
+  "assembly_cost": 2,
+  "consider_base_ticker_cost": false
 }

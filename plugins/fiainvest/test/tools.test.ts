@@ -470,9 +470,41 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
       'GET /api/options_income/options_monitor_builder/?base_ticker=VALE3&expiration_date=2027-01-15&lower_delta=0.5&upper_delta=1',
     );
 
-    // 13. simular_estrutura_opcoes (omitted expiration_date)
-    const legs = [{ ticker: 'PETRL380', side: 'SELL', quantity: 500 }];
-    const resSimAuto = await getTool(tools, 'simular_estrutura_opcoes').execute({
+    // 13. simular_estrutura_opcoes (omitted expiration_date + default amount/asset_ratio/consider_base_ticker_cost)
+    const simTool = getTool(tools, 'simular_estrutura_opcoes');
+    expect(simTool.inputSchema.properties?.amount).toMatchObject({
+      type: 'number',
+      minimum: 0,
+      default: 100,
+    });
+    expect(simTool.inputSchema.properties?.asset_ratio).toMatchObject({
+      type: 'number',
+      default: 0,
+    });
+    expect(simTool.inputSchema.properties?.consider_base_ticker_cost).toMatchObject({
+      type: 'boolean',
+      default: false,
+    });
+    expect(simTool.inputSchema.properties?.options_list?.items).toEqual({
+      type: 'object',
+      properties: {
+        ticker: {
+          type: 'string',
+          minLength: 1,
+          description: 'Código da opção na B3 (ex.: PETRL501).',
+        },
+        ratio: {
+          type: 'number',
+          description:
+            'Proporção/sentido da perna (positivo = compra, negativo = venda; ex.: 1 ou -1).',
+        },
+      },
+      required: ['ticker', 'ratio'],
+      additionalProperties: false,
+    });
+
+    const legs = [{ ticker: ' PETRL380 ', ratio: -1 }];
+    const resSimAuto = await simTool.execute({
       base_ticker: ' PETR4 ',
       options_list: legs,
     });
@@ -480,23 +512,30 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
     expect(postBodies[0]).toEqual({
       base_ticker: 'PETR4',
       expiration_date: '2026-12-18',
-      options_list: legs,
+      amount: 100,
+      asset_ratio: 0,
+      consider_base_ticker_cost: false,
+      options_list: [{ ticker: 'PETRL380', ratio: -1 }],
     });
     expect(resSimAuto.structuredContent).toEqual(strategyResult);
 
-    // 13b. simular_estrutura_opcoes (explicit expiration_date + asset_amount)
-    const resSimExplicit = await getTool(tools, 'simular_estrutura_opcoes').execute({
+    // 13b. simular_estrutura_opcoes (explicit expiration_date + amount + asset_ratio + consider_base_ticker_cost)
+    const resSimExplicit = await simTool.execute({
       base_ticker: 'PETR4',
       expiration_date: '2027-02-19',
-      options_list: legs,
-      asset_amount: 500,
+      options_list: [{ ticker: 'PETRL380', ratio: -1 }],
+      amount: 500,
+      asset_ratio: 1,
+      consider_base_ticker_cost: true,
     });
     expect(resSimExplicit.isError).toBeUndefined();
     expect(postBodies[1]).toEqual({
       base_ticker: 'PETR4',
       expiration_date: '2027-02-19',
-      options_list: legs,
-      asset_amount: 500,
+      amount: 500,
+      asset_ratio: 1,
+      consider_base_ticker_cost: true,
+      options_list: [{ ticker: 'PETRL380', ratio: -1 }],
     });
   });
 
@@ -643,7 +682,43 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
       },
       {
         tool: 'simular_estrutura_opcoes',
-        args: { base_ticker: 'PETR4', options_list: [{ ticker: 'PETRL380' }], asset_amount: -1 },
+        args: { base_ticker: 'PETR4', options_list: [{ ticker: 'PETRL380' }] },
+      },
+      {
+        tool: 'simular_estrutura_opcoes',
+        args: { base_ticker: 'PETR4', options_list: [{ ticker: '   ', ratio: 1 }] },
+      },
+      {
+        tool: 'simular_estrutura_opcoes',
+        args: { base_ticker: 'PETR4', options_list: [{ ticker: 'PETRL380', ratio: 'bad' }] },
+      },
+      {
+        tool: 'simular_estrutura_opcoes',
+        args: { base_ticker: 'PETR4', options_list: [{ ticker: 'PETRL380', ratio: -1, extra: 1 }] },
+      },
+      {
+        tool: 'simular_estrutura_opcoes',
+        args: {
+          base_ticker: 'PETR4',
+          options_list: [{ ticker: 'PETRL380', ratio: -1 }],
+          amount: -1,
+        },
+      },
+      {
+        tool: 'simular_estrutura_opcoes',
+        args: {
+          base_ticker: 'PETR4',
+          options_list: [{ ticker: 'PETRL380', ratio: -1 }],
+          asset_ratio: 'bad',
+        },
+      },
+      {
+        tool: 'simular_estrutura_opcoes',
+        args: {
+          base_ticker: 'PETR4',
+          options_list: [{ ticker: 'PETRL380', ratio: -1 }],
+          consider_base_ticker_cost: 'yes',
+        },
       },
     ];
 

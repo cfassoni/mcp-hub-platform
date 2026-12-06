@@ -122,10 +122,22 @@ function validateField(key: string, schema: JsonSchema, value: unknown): string 
         (schema.maximum === undefined || value <= schema.maximum)
         ? null
         : `campo "${key}" deve ser um número finito válido`;
-    case 'array':
-      return Array.isArray(value) && value.length > 0 && value.every(isPlainRecord)
-        ? null
-        : `campo "${key}" deve ser uma lista não vazia de objetos`;
+    case 'array': {
+      if (!Array.isArray(value) || value.length === 0 || !value.every(isPlainRecord)) {
+        return `campo "${key}" deve ser uma lista não vazia de objetos`;
+      }
+      const itemSchema = schema.items;
+      if (itemSchema?.properties !== undefined) {
+        const objectSchema: ToolInputSchema = { ...itemSchema, type: 'object' };
+        for (let i = 0; i < value.length; i += 1) {
+          const itemError = validateArgs(objectSchema, value[i]);
+          if (itemError !== null) {
+            return `${key}[${String(i)}]: ${itemError}`;
+          }
+        }
+      }
+      return null;
+    }
     default:
       if (
         typeof value !== 'string' ||
@@ -706,14 +718,43 @@ const TOOL_SPECS: readonly ToolSpec[] = [
         },
         options_list: {
           type: 'array',
-          items: { type: 'object' },
+          items: {
+            type: 'object',
+            properties: {
+              ticker: {
+                type: 'string',
+                minLength: 1,
+                description: 'Código da opção na B3 (ex.: PETRL501).',
+              },
+              ratio: {
+                type: 'number',
+                description:
+                  'Proporção/sentido da perna (positivo = compra, negativo = venda; ex.: 1 ou -1).',
+              },
+            },
+            required: ['ticker', 'ratio'],
+            additionalProperties: false,
+          },
           description: 'Lista de pernas da estrutura de opções a simular.',
         },
         expiration_date: EXPIRATION_DATE_SCHEMA,
-        asset_amount: {
+        amount: {
           type: 'number',
           minimum: 0,
-          description: 'Quantidade do ativo-objeto em custódia vinculada à estrutura.',
+          default: 100,
+          description: 'Quantidade base de ações/opções da estrutura (padrão: 100).',
+        },
+        asset_ratio: {
+          type: 'number',
+          default: 0,
+          description:
+            'Proporção do ativo-objeto na estrutura (ex.: 0 sem ação, 1 comprado, -1 vendido; padrão: 0).',
+        },
+        consider_base_ticker_cost: {
+          type: 'boolean',
+          default: false,
+          description:
+            'Se verdadeiro, inclui o custo do ativo-objeto no cálculo da estrutura (padrão: false).',
         },
       },
       required: ['base_ticker', 'options_list'],
@@ -723,11 +764,18 @@ const TOOL_SPECS: readonly ToolSpec[] = [
       const expirationDate =
         (args.expiration_date as string | undefined) ??
         (await discovery.resolveNearestExpirationDate(undefined, { signal }));
+      const rawLegs = args.options_list as readonly Readonly<Record<string, unknown>>[];
+      const optionsList = rawLegs.map((leg) => ({
+        ticker: (leg.ticker as string).trim(),
+        ratio: leg.ratio as number,
+      }));
       const body = {
         base_ticker: (args.base_ticker as string).trim(),
         expiration_date: expirationDate,
-        options_list: args.options_list,
-        ...(args.asset_amount !== undefined ? { asset_amount: args.asset_amount as number } : {}),
+        amount: (args.amount as number | undefined) ?? 100,
+        asset_ratio: (args.asset_ratio as number | undefined) ?? 0,
+        consider_base_ticker_cost: (args.consider_base_ticker_cost as boolean | undefined) ?? false,
+        options_list: optionsList,
       };
       return client.post('/api/options_income/option_strategy_builder/', body, signal);
     },
