@@ -1,4 +1,14 @@
 [
-  { "date": "2026-11-28", "daily_pnl": 312.4, "cumulative_pnl": 12100.0 },
-  { "date": "2026-11-29", "daily_pnl": 350.75, "cumulative_pnl": 12450.75 }
+  {
+    "date": "2026-11-28",
+    "daily_pnl": 312.4,
+    "cumulative_pnl": 12100.0,
+    "account_user_email": "investidor@example.com"
+  },
+  {
+    "date": "2026-11-29",
+    "daily_pnl": 350.75,
+    "cumulative_pnl": 12450.75,
+    "account_user_email": "investidor@example.com"
+  }
 ]

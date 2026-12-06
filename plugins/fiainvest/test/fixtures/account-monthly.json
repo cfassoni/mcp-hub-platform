@@ -1,4 +1,4 @@
 [
-  { "month": "2026-10", "monthly_pnl": 1950.0 },
-  { "month": "2026-11", "monthly_pnl": 2200.4 }
+  { "month": "2026-10", "monthly_pnl": 1950.0, "account_user_email": "investidor@example.com" },
+  { "month": "2026-11", "monthly_pnl": 2200.4, "account_user_email": "investidor@example.com" }
 ]
