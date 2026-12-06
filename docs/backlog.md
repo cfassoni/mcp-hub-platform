@@ -340,7 +340,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 
 | ID | Task | Tier | Status | Dependencies | Acceptance Criteria (DoD) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **TSK-04.6** (#74) | `[MCP-01]` Set `destructiveHint: false` on All Read-Only Tools | Trivial | todo | TSK-04.4 | `annotations.destructiveHint: false` on all 13 tools in `plugins/fiainvest/src/tools.ts`; `docs/architecture/fiainvest-tools.md` §2.3 & tests updated; `npm run gate` green. |
+| **TSK-04.6** (#74) | `[MCP-01]` Set `destructiveHint: false` on All Read-Only Tools | Trivial | done | TSK-04.4 | `annotations.destructiveHint: false` on all 13 tools in `plugins/fiainvest/src/tools.ts`; `docs/architecture/fiainvest-tools.md` §2.3 & tests updated; `npm run gate` green. |
 | **TSK-04.7** (#75) | `[BUG-03a]` Surface Sanitized Upstream `4xx` Error Bodies | Standard | todo | TSK-04.4 | `toExecutionErrorResult` surfaces bounded (`<= 1000` chars), non-HTML, `sanitizeUpstreamText`-scrubbed `sanitizedBody` on `4xx` while keeping `5xx` opaque; 100% coverage. |
 | **TSK-04.8** (#76) | `[BUG-01/02]` Fix `consultar_ranking_ia` Boolean & `ticker` Filters | Standard | todo | TSK-04.4 | Serializes `idiv`, `market_maker`, `ibov`, `smll` booleans to `1`/`0` and maps `ticker` -> `code` on `GET /api/plurii_ia/ranking_ia_sharpe/`; 100% coverage. |
 | **TSK-04.9** (#77) | `[BUG-04]` Enforce `0–100` Delta Bounds in `consultar_monitor_opcoes` | Standard | todo | TSK-04.4 | `minimum: 0`, `maximum: 100` on `lower_delta`/`upper_delta`, `maximum` enforced in `validateField`, rejects `lower_delta > upper_delta`, explicit `pt-BR` scale docs; 100% coverage. |
