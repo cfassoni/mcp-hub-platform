@@ -410,16 +410,16 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
     );
     expect(resMonitorAuto.structuredContent).toEqual(monitor);
 
-    // 6b. consultar_monitor_opcoes (explicit expiration_date & deltas)
+    // 6b. consultar_monitor_opcoes (explicit expiration_date & low-delta 0.5–1 pass-through)
     const resMonitorExplicit = await getTool(tools, 'consultar_monitor_opcoes').execute({
       base_ticker: 'VALE3',
       expiration_date: '2027-01-15',
-      lower_delta: -0.4,
-      upper_delta: 0.6,
+      lower_delta: 0.5,
+      upper_delta: 1,
     });
     expect(resMonitorExplicit.isError).toBeUndefined();
     expect(requested).toContain(
-      'GET /api/options_income/options_monitor_builder/?base_ticker=VALE3&expiration_date=2027-01-15&lower_delta=-0.4&upper_delta=0.6',
+      'GET /api/options_income/options_monitor_builder/?base_ticker=VALE3&expiration_date=2027-01-15&lower_delta=0.5&upper_delta=1',
     );
 
     // 13. simular_estrutura_opcoes (omitted expiration_date)
@@ -557,6 +557,18 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
       {
         tool: 'consultar_monitor_opcoes',
         args: { base_ticker: 'PETR4', upper_delta: Number.POSITIVE_INFINITY },
+      },
+      {
+        tool: 'consultar_monitor_opcoes',
+        args: { base_ticker: 'PETR4', lower_delta: -0.4 },
+      },
+      {
+        tool: 'consultar_monitor_opcoes',
+        args: { base_ticker: 'PETR4', upper_delta: 101 },
+      },
+      {
+        tool: 'consultar_monitor_opcoes',
+        args: { base_ticker: 'PETR4', lower_delta: 60, upper_delta: 20 },
       },
       { tool: 'consultar_pnl_e_renda', args: { tipo: 'invalido' } },
       { tool: 'consultar_pnl_e_renda', args: { granularidade: 'semanal' } },

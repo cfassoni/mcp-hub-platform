@@ -188,8 +188,8 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
 - **`inputSchema`:**
   - `base_ticker` (`string`, required, `minLength: 1`): `Código do ativo-objeto na B3 (ex.: PETR4, VALE3).`
   - `expiration_date` (`string`, optional, `pattern: '^\\d{4}-\\d{2}-\\d{2}$'`): `Data de vencimento no formato YYYY-MM-DD. Se omitida, resolve automaticamente o próximo vencimento oficial na B3.`
-  - `lower_delta` (`number`, optional): `Limite inferior de delta para filtragem das séries.`
-  - `upper_delta` (`number`, optional): `Limite superior de delta para filtragem das séries.`
+  - `lower_delta` (`number`, optional, `minimum: 0`, `maximum: 100`): `Limite inferior de delta em pontos percentuais (0 a 100; ex.: 20 equivale a 0.20 no campo delta retornado).`
+  - `upper_delta` (`number`, optional, `minimum: 0`, `maximum: 100`): `Limite superior de delta em pontos percentuais (0 a 100; ex.: 60 equivale a 0.60 no campo delta retornado).`
   - `required`: `['base_ticker']`
 - **Execution Flow:**
   1. Resolve `expirationDate = args.expiration_date ?? await discovery.resolveNearestExpirationDate(undefined, { signal })`.
@@ -320,7 +320,7 @@ Every `execute(args)` call MUST validate `args` before invoking `client` or `dis
    - `expiration_date`: `typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)`.
    - `boolean` fields: `typeof v === 'boolean'`.
    - `integer` fields (`limite`, `meses`): `typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max`.
-   - `number` fields (`lower_delta`, `upper_delta`, `asset_amount`): `typeof v === 'number' && Number.isFinite(v)` (and `>= 0` for `asset_amount`).
+   - `number` fields (`lower_delta`, `upper_delta`, `asset_amount`): `typeof v === 'number' && Number.isFinite(v)` (enforcing `schema.minimum` / `schema.maximum`, i.e. `0..100` for deltas and `>= 0` for `asset_amount`, plus `lower_delta <= upper_delta`).
    - `enum` fields (`tipo`, `granularidade`): `typeof v === 'string'` and member of the allowed enum tuple.
    - `options_list`: `Array.isArray(v) && v.length > 0 && v.every(isPlainRecord)`.
 5. Validation failures MUST return `ToolResult { content: [{ type: 'text', text: 'Argumentos inválidos: <detail>' }], isError: true }` without making any upstream HTTP call.

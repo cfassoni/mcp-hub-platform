@@ -47,6 +47,7 @@ interface ToolSpec {
   readonly title: string;
   readonly description: string;
   readonly inputSchema: ToolInputSchema;
+  readonly validate?: (args: Readonly<Record<string, unknown>>) => string | null;
   readonly run: (ctx: ToolContext, args: Readonly<Record<string, unknown>>) => Promise<unknown>;
 }
 
@@ -103,7 +104,8 @@ function validateField(key: string, schema: JsonSchema, value: unknown): string 
     case 'number':
       return typeof value === 'number' &&
         Number.isFinite(value) &&
-        (schema.minimum === undefined || value >= schema.minimum)
+        (schema.minimum === undefined || value >= schema.minimum) &&
+        (schema.maximum === undefined || value <= schema.maximum)
         ? null
         : `campo "${key}" deve ser um número finito válido`;
     case 'array':
@@ -384,16 +386,28 @@ const TOOL_SPECS: readonly ToolSpec[] = [
         expiration_date: EXPIRATION_DATE_SCHEMA,
         lower_delta: {
           type: 'number',
-          description: 'Limite inferior de delta para filtragem das séries.',
+          minimum: 0,
+          maximum: 100,
+          description:
+            'Limite inferior de delta em pontos percentuais (0 a 100; ex.: 20 equivale a 0.20 no campo delta retornado).',
         },
         upper_delta: {
           type: 'number',
-          description: 'Limite superior de delta para filtragem das séries.',
+          minimum: 0,
+          maximum: 100,
+          description:
+            'Limite superior de delta em pontos percentuais (0 a 100; ex.: 60 equivale a 0.60 no campo delta retornado).',
         },
       },
       required: ['base_ticker'],
       additionalProperties: false,
     },
+    validate: (args) =>
+      typeof args.lower_delta === 'number' &&
+      typeof args.upper_delta === 'number' &&
+      args.lower_delta > args.upper_delta
+        ? 'campo "lower_delta" não pode ser maior que "upper_delta"'
+        : null,
     run: async ({ client, discovery, signal }, args) => {
       const expirationDate =
         (args.expiration_date as string | undefined) ??
@@ -683,7 +697,7 @@ export function createFiaInvestTools(
       openWorldHint: true,
     },
     execute: async (args: Readonly<Record<string, unknown>>) => {
-      const validationError = validateArgs(spec.inputSchema, args);
+      const validationError = validateArgs(spec.inputSchema, args) ?? spec.validate?.(args) ?? null;
       if (validationError !== null) {
         return {
           content: [{ type: 'text', text: `Argumentos inválidos: ${validationError}` }],
