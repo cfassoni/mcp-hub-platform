@@ -212,8 +212,9 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
     await getTool(tools, 'consultar_notificacoes').execute({
       apenas_nao_lidas: false,
       limite: 25,
+      page: 2,
     });
-    expect(requested).toContain('/api/user/communications/?page_size=25');
+    expect(requested).toContain('/api/user/communications/?page_size=25&page=2');
 
     // 4. consultar_ranking_ia defaults + filters
     await getTool(tools, 'consultar_ranking_ia').execute({});
@@ -237,10 +238,12 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
       ibov: false,
       smll: false,
       ticker: 'VALE3',
+      page: 2,
+      limite: 50,
     });
     expect(resRankVale.isError).toBeUndefined();
     expect(requested).toContain(
-      '/api/plurii_ia/ranking_ia_sharpe/?idiv=1&market_maker=1&ibov=0&smll=0&code=VALE3',
+      '/api/plurii_ia/ranking_ia_sharpe/?idiv=1&market_maker=1&ibov=0&smll=0&code=VALE3&page=2&page_size=50',
     );
 
     // 7. consultar_exercicio_opcoes
@@ -255,8 +258,12 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
     await getTool(tools, 'consultar_eventos_posicao').execute({
       ticker: ' BBAS3 ',
       apenas_pendentes: true,
+      page: 2,
+      limite: 50,
     });
-    expect(requested).toContain('/api/wallet/position_events/?ticker=BBAS3&status=pending');
+    expect(requested).toContain(
+      '/api/wallet/position_events/?ticker=BBAS3&status=pending&page=2&page_size=50',
+    );
 
     // 11. consultar_historico_operacoes
     await getTool(tools, 'consultar_historico_operacoes').execute({});
@@ -265,9 +272,10 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
     const resOps = await getTool(tools, 'consultar_historico_operacoes').execute({
       ticker: ' ITUB4 ',
       limite: 50,
+      page: 2,
     });
     expect(resOps.isError).toBeUndefined();
-    expect(requested).toContain('/api/wallet/stock_operations/?page_size=50&ticker=ITUB4');
+    expect(requested).toContain('/api/wallet/stock_operations/?page_size=50&ticker=ITUB4&page=2');
     expect(resOps.structuredContent).toEqual(operations);
   });
 
@@ -582,8 +590,11 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
       { tool: 'consultar_notificacoes', args: { limite: 0 } },
       { tool: 'consultar_notificacoes', args: { limite: 101 } },
       { tool: 'consultar_notificacoes', args: { limite: 5.5 } },
+      { tool: 'consultar_notificacoes', args: { page: 0 } },
       { tool: 'consultar_ranking_ia', args: { idiv: 1 } },
       { tool: 'consultar_ranking_ia', args: { ticker: '' } },
+      { tool: 'consultar_ranking_ia', args: { page: 0 } },
+      { tool: 'consultar_ranking_ia', args: { limite: 101 } },
       { tool: 'consultar_monitor_opcoes', args: {} },
       { tool: 'consultar_monitor_opcoes', args: { base_ticker: '  ' } },
       {
@@ -617,7 +628,10 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
       { tool: 'consultar_pnl_e_renda', args: { page: 0 } },
       { tool: 'consultar_eventos_posicao', args: { apenas_pendentes: 'false' } },
       { tool: 'consultar_eventos_posicao', args: { ticker: '' } },
+      { tool: 'consultar_eventos_posicao', args: { page: 0 } },
+      { tool: 'consultar_eventos_posicao', args: { limite: 0 } },
       { tool: 'consultar_historico_operacoes', args: { limite: 200 } },
+      { tool: 'consultar_historico_operacoes', args: { page: 1.5 } },
       { tool: 'simular_estrutura_opcoes', args: { base_ticker: 'PETR4' } },
       {
         tool: 'simular_estrutura_opcoes',

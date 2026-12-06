@@ -65,6 +65,20 @@ const EXPIRATION_DATE_SCHEMA: JsonSchema = {
     'Data de vencimento no formato YYYY-MM-DD. Se omitida, resolve automaticamente o próximo vencimento oficial na B3.',
 };
 
+const PAGE_SCHEMA: JsonSchema = {
+  type: 'integer',
+  minimum: 1,
+  default: 1,
+  description: 'Número da página para resultados paginados (inicia em 1).',
+};
+
+const LIMITE_SCHEMA: JsonSchema = {
+  type: 'integer',
+  minimum: 1,
+  maximum: 100,
+  description: 'Quantidade máxima de itens retornados por página (1 a 100).',
+};
+
 const PNL_ENDPOINTS: Readonly<
   Record<PnlGranularity, { readonly pnl: string; readonly renda: string }>
 > = {
@@ -282,6 +296,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
           default: 10,
           description: 'Quantidade máxima de notificações retornadas por página.',
         },
+        page: PAGE_SCHEMA,
       },
       required: [],
       additionalProperties: false,
@@ -292,6 +307,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
       const query: FiaInvestQueryParams = {
         page_size: limite,
         ...(apenasNaoLidas ? { type: 'unread' } : {}),
+        ...(args.page !== undefined ? { page: args.page as number } : {}),
       };
       return client.get('/api/user/communications/', query, signal);
     },
@@ -349,6 +365,8 @@ const TOOL_SPECS: readonly ToolSpec[] = [
           minLength: 1,
           description: 'Filtrar por código do ativo (ex.: PETR4).',
         },
+        page: PAGE_SCHEMA,
+        limite: LIMITE_SCHEMA,
       },
       required: [],
       additionalProperties: false,
@@ -363,6 +381,8 @@ const TOOL_SPECS: readonly ToolSpec[] = [
         ...(args.ibov !== undefined ? { ibov: (args.ibov as boolean) ? 1 : 0 } : {}),
         ...(args.smll !== undefined ? { smll: (args.smll as boolean) ? 1 : 0 } : {}),
         ...(ticker !== undefined ? { code: ticker } : {}),
+        ...(args.page !== undefined ? { page: args.page as number } : {}),
+        ...(args.limite !== undefined ? { page_size: args.limite as number } : {}),
       };
       return client.get('/api/plurii_ia/ranking_ia_sharpe/', query, signal);
     },
@@ -576,6 +596,8 @@ const TOOL_SPECS: readonly ToolSpec[] = [
           description:
             'Quando verdadeiro, filtra apenas eventos pendentes de pagamento/liquidação.',
         },
+        page: PAGE_SCHEMA,
+        limite: LIMITE_SCHEMA,
       },
       required: [],
       additionalProperties: false,
@@ -585,6 +607,8 @@ const TOOL_SPECS: readonly ToolSpec[] = [
       const query: FiaInvestQueryParams = {
         ...(ticker !== undefined ? { ticker } : {}),
         ...(args.apenas_pendentes === true ? { status: 'pending' } : {}),
+        ...(args.page !== undefined ? { page: args.page as number } : {}),
+        ...(args.limite !== undefined ? { page_size: args.limite as number } : {}),
       };
       return client.get('/api/wallet/position_events/', query, signal);
     },
@@ -609,6 +633,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
           default: 20,
           description: 'Quantidade máxima de operações retornadas por página.',
         },
+        page: PAGE_SCHEMA,
       },
       required: [],
       additionalProperties: false,
@@ -619,6 +644,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
       const query: FiaInvestQueryParams = {
         page_size: limite,
         ...(ticker !== undefined ? { ticker } : {}),
+        ...(args.page !== undefined ? { page: args.page as number } : {}),
       };
       return client.get('/api/wallet/stock_operations/', query, signal);
     },
