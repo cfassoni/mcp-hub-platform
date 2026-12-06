@@ -304,14 +304,17 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
 - **Description (`pt-BR`):** `Simula uma estrutura ou trava de opções (payoff, gregas e risco/retorno) sem executar ordens reais.`
 - **`inputSchema`:**
   - `base_ticker` (`string`, required, `minLength: 1`): `Código do ativo-objeto na B3 (ex.: PETR4).`
-  - `options_list` (`array`, required, `items: { type: 'object' }`): `Lista de pernas da estrutura de opções a simular.`
+  - `options_list` (`array`, required): `Lista de pernas da estrutura de opções a simular.`
+    - `items`: `{ type: 'object', properties: { ticker: { type: 'string', minLength: 1 }, ratio: { type: 'number' } }, required: ['ticker', 'ratio'], additionalProperties: false }`
   - `expiration_date` (`string`, optional, `pattern: '^\\d{4}-\\d{2}-\\d{2}$'`): `Data de vencimento no formato YYYY-MM-DD. Se omitida, resolve automaticamente o próximo vencimento oficial na B3.`
-  - `asset_amount` (`number`, optional, `minimum: 0`): `Quantidade do ativo-objeto em custódia vinculada à estrutura.`
+  - `amount` (`number`, optional, `minimum: 0`, `default: 100`): `Quantidade base de ações/opções da estrutura (padrão: 100).`
+  - `asset_ratio` (`number`, optional, `default: 0`): `Proporção do ativo-objeto na estrutura (ex.: 0 sem ação, 1 comprado, -1 vendido; padrão: 0).`
+  - `consider_base_ticker_cost` (`boolean`, optional, `default: false`): `Se verdadeiro, inclui o custo do ativo-objeto no cálculo da estrutura (padrão: false).`
   - `required`: `['base_ticker', 'options_list']`
 - **Execution Flow:**
-  1. Validate `options_list` is a non-empty array (`length >= 1`) of plain objects.
+  1. Validate `options_list` is a non-empty array (`length >= 1`) of plain objects and recursively validate each `options_list[i]` against `items` (`ticker` non-empty string, `ratio` finite number, `additionalProperties: false`).
   2. Resolve `expirationDate = args.expiration_date ?? await discovery.resolveNearestExpirationDate(undefined, { signal })`.
-  3. Build JSON body `{ base_ticker: trimmedBaseTicker, expiration_date: expirationDate, options_list: args.options_list, ...(args.asset_amount !== undefined ? { asset_amount: args.asset_amount } : {}) }`.
+  3. Build JSON body `{ base_ticker: trimmedBaseTicker, expiration_date: expirationDate, amount: args.amount ?? 100, asset_ratio: args.asset_ratio ?? 0, consider_base_ticker_cost: args.consider_base_ticker_cost ?? false, options_list: optionsList }` (with trimmed leg `ticker`).
   4. `const data = await client.post('/api/options_income/option_strategy_builder/', body, signal);`
   5. Return pass-through `ToolResult`.
 
@@ -331,9 +334,9 @@ Every `execute(args)` call MUST validate `args` before invoking `client` or `dis
    - `expiration_date`: `typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)`.
    - `boolean` fields: `typeof v === 'boolean'`.
    - `integer` fields (`limite`, `meses`): `typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max`.
-   - `number` fields (`lower_delta`, `upper_delta`, `asset_amount`): `typeof v === 'number' && Number.isFinite(v)` (enforcing `schema.minimum` / `schema.maximum`, i.e. `0..100` for deltas and `>= 0` for `asset_amount`, plus `lower_delta <= upper_delta`).
+   - `number` fields (`lower_delta`, `upper_delta`, `amount`, `asset_ratio`, `options_list[].ratio`): `typeof v === 'number' && Number.isFinite(v)` (enforcing `schema.minimum` / `schema.maximum`, i.e. `0..100` for deltas and `>= 0` for `amount`, plus `lower_delta <= upper_delta`).
    - `enum` fields (`tipo`, `granularidade`): `typeof v === 'string'` and member of the allowed enum tuple.
-   - `options_list`: `Array.isArray(v) && v.length > 0 && v.every(isPlainRecord)`.
+   - `options_list`: `Array.isArray(v) && v.length > 0 && v.every(isPlainRecord)`, plus recursive `validateArgs` per leg `options_list[i]` when `schema.items.properties` is defined (reporting `options_list[i]: ...`).
 5. Validation failures MUST return `ToolResult { content: [{ type: 'text', text: 'Argumentos inválidos: <detail>' }], isError: true }` without making any upstream HTTP call.
 
 ### 4.2 Sanitized Error Boundary & Zero Secret Leakage
