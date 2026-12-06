@@ -1,0 +1,37 @@
+{
+  "wallet_id": "201a2745-be0d-4c73-9a86-6c1468aa2a80",
+  "wallet_name": "BTG Ações",
+  "total_value": 150000.0,
+  "cash_balance": 12500.0,
+  "assets": [
+    {
+      "ticker": "PETR4",
+      "asset_class": "stocks",
+      "amount": 500,
+      "average_price": 35.2,
+      "current_price": 36.8,
+      "total_value": 18400.0,
+      "options": [
+        {
+          "ticker": "PETRL370",
+          "option_type": "CALL",
+          "strike": 37.0,
+          "expiration": "2026-12-18",
+          "amount": -500,
+          "average_price": 1.5,
+          "current_price": 0.48,
+          "position_value": -240.0
+        }
+      ]
+    },
+    {
+      "ticker": "VALE3",
+      "asset_class": "stocks",
+      "amount": 300,
+      "average_price": 62.0,
+      "current_price": 64.5,
+      "total_value": 19350.0,
+      "options": []
+    }
+  ]
+}

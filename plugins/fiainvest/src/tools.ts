@@ -13,7 +13,7 @@ import {
 } from './client.js';
 import type { FiaInvestDiscovery } from './discovery.js';
 
-/** Canonical ordered list of the 13 operational & analytical FIA Invest MCP tool names. */
+/** Canonical ordered list of the 14 operational & analytical FIA Invest MCP tool names. */
 export const FIAINVEST_TOOL_NAMES = [
   'obter_acoes_a_realizar',
   'consultar_notificacoes',
@@ -28,9 +28,10 @@ export const FIAINVEST_TOOL_NAMES = [
   'consultar_historico_operacoes',
   'consultar_alocacao_carteiras',
   'simular_estrutura_opcoes',
+  'consultar_posicoes_carteira',
 ] as const;
 
-/** Union of the 13 canonical FIA Invest MCP tool names. */
+/** Union of the 14 canonical FIA Invest MCP tool names. */
 export type FiaInvestToolName = (typeof FIAINVEST_TOOL_NAMES)[number];
 
 type PnlType = 'pnl' | 'renda' | 'ambos';
@@ -780,10 +781,83 @@ const TOOL_SPECS: readonly ToolSpec[] = [
       return client.post('/api/options_income/option_strategy_builder/', body, signal);
     },
   },
+  {
+    name: 'consultar_posicoes_carteira',
+    title: 'Consultar Posições e Custódia da Carteira',
+    description:
+      'Consulta posições em custódia (ações, opções e caixa) de uma carteira específica ou o consolidado da conta FIA Invest.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        nome_carteira: {
+          type: 'string',
+          minLength: 1,
+          description:
+            'Nome, código ou ID da carteira ativa (ações ou caixa). Se omitido, retorna a visão consolidada da conta.',
+        },
+        page: {
+          ...PAGE_SCHEMA,
+          description:
+            'Número da página para posições atuais em custódia no modo consolidado (inicia em 1; não usar com nome_carteira).',
+        },
+        limite: {
+          ...LIMITE_SCHEMA,
+          description:
+            'Quantidade máxima de posições retornadas por página no modo consolidado (1 a 100; não usar com nome_carteira).',
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    validate: (args) =>
+      args.nome_carteira !== undefined && (args.page !== undefined || args.limite !== undefined)
+        ? 'page e limite só se aplicam ao modo consolidado (sem nome_carteira)'
+        : null,
+    run: async ({ client, discovery, signal }, args) => {
+      if (args.nome_carteira !== undefined) {
+        const trimmedName = (args.nome_carteira as string).trim();
+        const wallet = await discovery.resolveWallet(trimmedName, { signal });
+        const encodedId = encodeURIComponent(wallet.id);
+        const [walletDetail, hierarchical_positions] = await Promise.all([
+          client.get(`/api/wallet/wallets/${encodedId}/`, undefined, signal),
+          client.get(`/api/wallet/hierarchical_positions/${encodedId}/`, undefined, signal),
+        ]);
+        return {
+          mode: 'wallet',
+          wallet_id: wallet.id,
+          wallet_name: wallet.name,
+          wallet: walletDetail,
+          hierarchical_positions,
+        };
+      }
+
+      const currentPositionsQuery: FiaInvestQueryParams = {
+        ...(args.page !== undefined ? { page: args.page as number } : {}),
+        ...(args.limite !== undefined ? { page_size: args.limite as number } : {}),
+      };
+      const hasQuery = Object.keys(currentPositionsQuery).length > 0;
+      const [simplified_list, current_positions, account_open_options_positions] =
+        await Promise.all([
+          client.get('/api/wallet/wallets/simplified_list/', undefined, signal),
+          client.get(
+            '/api/wallet/current_positions/',
+            hasQuery ? currentPositionsQuery : undefined,
+            signal,
+          ),
+          client.get('/api/wallet/account_open_options_positions/', undefined, signal),
+        ]);
+      return {
+        mode: 'account',
+        simplified_list,
+        current_positions,
+        account_open_options_positions,
+      };
+    },
+  },
 ];
 
 /**
- * Creates the 13 operational and analytical `pt-BR` MCP {@link ToolDefinition}
+ * Creates the 14 operational and analytical `pt-BR` MCP {@link ToolDefinition}
  * handlers for `@mcphub/plugin-fiainvest` with strict runtime validation,
  * dynamic discovery, pass-through upstream fidelity, and sanitized error boundaries.
  */

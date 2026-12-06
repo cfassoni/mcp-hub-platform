@@ -55,8 +55,8 @@ function getTool(tools: ReturnType<typeof createFiaInvestTools>, name: FiaInvest
   return tool;
 }
 
-describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tools.ts)', () => {
-  it('exports exact 13 FIAINVEST_TOOL_NAMES with pt-BR metadata, strict schemas, and readOnly annotations', () => {
+describe('TSK-04.4 / TSK-04.13 14 Operational & Analytical Tools (plugins/fiainvest/src/tools.ts)', () => {
+  it('exports exact 14 FIAINVEST_TOOL_NAMES with pt-BR metadata, strict schemas, and readOnly annotations', () => {
     expect(FIAINVEST_TOOL_NAMES).toEqual([
       'obter_acoes_a_realizar',
       'consultar_notificacoes',
@@ -71,12 +71,13 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
       'consultar_historico_operacoes',
       'consultar_alocacao_carteiras',
       'simular_estrutura_opcoes',
+      'consultar_posicoes_carteira',
     ]);
 
     const { client, discovery } = createHarness(() => jsonResponse({}));
     const tools = createFiaInvestTools(client, discovery);
 
-    expect(tools).toHaveLength(13);
+    expect(tools).toHaveLength(14);
     expect(tools.map((t) => t.name)).toEqual([...FIAINVEST_TOOL_NAMES]);
 
     for (const tool of tools) {
@@ -886,5 +887,341 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
     expect(source).not.toMatch(/\bprocess\.env\b/);
     expect(source).not.toMatch(/\bBuffer\b/);
     expect(source).not.toMatch(/v8 ignore/);
+  });
+});
+
+describe('TSK-04.13 consultar_posicoes_carteira Custody Tool', () => {
+  it('defines pt-BR metadata, strict inputSchema, and readOnly ToolAnnotations', () => {
+    const { client, discovery } = createHarness(() => jsonResponse({}));
+    const tools = createFiaInvestTools(client, discovery);
+    const tool = getTool(tools, 'consultar_posicoes_carteira' as FiaInvestToolName);
+
+    expect(tool.title).toBe('Consultar Posições e Custódia da Carteira');
+    expect(tool.description).toBe(
+      'Consulta posições em custódia (ações, opções e caixa) de uma carteira específica ou o consolidado da conta FIA Invest.',
+    );
+    expect(tool.annotations).toEqual({
+      title: 'Consultar Posições e Custódia da Carteira',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    });
+    expect(tool.inputSchema).toEqual({
+      type: 'object',
+      properties: {
+        nome_carteira: {
+          type: 'string',
+          minLength: 1,
+          description:
+            'Nome, código ou ID da carteira ativa (ações ou caixa). Se omitido, retorna a visão consolidada da conta.',
+        },
+        page: {
+          type: 'integer',
+          minimum: 1,
+          default: 1,
+          description:
+            'Número da página para posições atuais em custódia no modo consolidado (inicia em 1; não usar com nome_carteira).',
+        },
+        limite: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+          description:
+            'Quantidade máxima de posições retornadas por página no modo consolidado (1 a 100; não usar com nome_carteira).',
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    });
+  });
+
+  it('executes account-wide consolidated mode without args and with pagination', async () => {
+    const simplifiedList = loadFixture('simplified-list.json');
+    const currentPositions = loadFixture('current-positions.json');
+    const accountOpenOptions = loadFixture('account-open-options.json');
+
+    const requested: string[] = [];
+    const { client, discovery } = createHarness((url) => {
+      requested.push(url.pathname + url.search);
+      switch (url.pathname) {
+        case '/api/wallet/wallets/simplified_list/':
+          return jsonResponse(simplifiedList);
+        case '/api/wallet/current_positions/':
+          return jsonResponse(currentPositions);
+        case '/api/wallet/account_open_options_positions/':
+          return jsonResponse(accountOpenOptions);
+        default:
+          return jsonResponse({ detail: 'Not found' }, 404);
+      }
+    });
+
+    const tools = createFiaInvestTools(client, discovery);
+    const tool = getTool(tools, 'consultar_posicoes_carteira' as FiaInvestToolName);
+
+    // 1. No args -> no query params on any of the 3 parallel endpoints
+    const resDefault = await tool.execute({});
+    expect(resDefault.isError).toBeUndefined();
+    expect(resDefault.structuredContent).toEqual({
+      mode: 'account',
+      simplified_list: simplifiedList,
+      current_positions: currentPositions,
+      account_open_options_positions: accountOpenOptions,
+    });
+    expect(JSON.parse((resDefault.content[0] as { text: string }).text)).toEqual(
+      resDefault.structuredContent,
+    );
+    expect(requested).toEqual([
+      '/api/wallet/wallets/simplified_list/',
+      '/api/wallet/current_positions/',
+      '/api/wallet/account_open_options_positions/',
+    ]);
+
+    // 2. With pagination -> forwards page & page_size to current_positions only
+    requested.length = 0;
+    const resPaged = await tool.execute({ page: 2, limite: 50 });
+    expect(resPaged.isError).toBeUndefined();
+    expect(resPaged.structuredContent).toEqual({
+      mode: 'account',
+      simplified_list: simplifiedList,
+      current_positions: currentPositions,
+      account_open_options_positions: accountOpenOptions,
+    });
+    expect(requested).toEqual([
+      '/api/wallet/wallets/simplified_list/',
+      '/api/wallet/current_positions/?page=2&page_size=50',
+      '/api/wallet/account_open_options_positions/',
+    ]);
+  });
+
+  it('executes wallet-scoped mode for both stock and cash wallets via discovery.resolveWallet', async () => {
+    const simplifiedList = loadFixture('simplified-list.json');
+    const walletDetail = loadFixture('wallet-detail.json');
+    const hierarchicalPositions = loadFixture('hierarchical-positions.json');
+
+    const cashWalletDetail = {
+      ...(walletDetail as Record<string, unknown>),
+      id: '2bdb4b9d-ec6a-4faf-8863-4d76e484612d',
+      name: 'BTG Caixa',
+      code: 'BTG_CAIXA',
+      wallet_automation_algorithm: 'caixa',
+      wallet_details: { wallet_type: 'cash' },
+    };
+    const cashHierarchical = {
+      wallet_id: '2bdb4b9d-ec6a-4faf-8863-4d76e484612d',
+      wallet_name: 'BTG Caixa',
+      total_value: 50000.0,
+      cash_balance: 50000.0,
+      assets: [],
+    };
+
+    const requested: string[] = [];
+    const { client, discovery } = createHarness((url) => {
+      requested.push(url.pathname + url.search);
+      switch (url.pathname) {
+        case '/api/wallet/wallets/simplified_list/':
+          return jsonResponse(simplifiedList);
+        case '/api/wallet/wallets/201a2745-be0d-4c73-9a86-6c1468aa2a80/':
+          return jsonResponse(walletDetail);
+        case '/api/wallet/hierarchical_positions/201a2745-be0d-4c73-9a86-6c1468aa2a80/':
+          return jsonResponse(hierarchicalPositions);
+        case '/api/wallet/wallets/2bdb4b9d-ec6a-4faf-8863-4d76e484612d/':
+          return jsonResponse(cashWalletDetail);
+        case '/api/wallet/hierarchical_positions/2bdb4b9d-ec6a-4faf-8863-4d76e484612d/':
+          return jsonResponse(cashHierarchical);
+        default:
+          return jsonResponse({ detail: 'Not found' }, 404);
+      }
+    });
+
+    const spyResolveWallet = vi.spyOn(discovery, 'resolveWallet');
+    const tools = createFiaInvestTools(client, discovery);
+    const tool = getTool(tools, 'consultar_posicoes_carteira' as FiaInvestToolName);
+
+    // Stock wallet (with surrounding whitespace trimmed)
+    const stockRes = await tool.execute({ nome_carteira: '  BTG Ações  ' });
+    expect(stockRes.isError).toBeUndefined();
+    expect(stockRes.structuredContent).toEqual({
+      mode: 'wallet',
+      wallet_id: '201a2745-be0d-4c73-9a86-6c1468aa2a80',
+      wallet_name: 'BTG Ações',
+      wallet: walletDetail,
+      hierarchical_positions: hierarchicalPositions,
+    });
+    expect(JSON.parse((stockRes.content[0] as { text: string }).text)).toEqual(
+      stockRes.structuredContent,
+    );
+    expect(spyResolveWallet).toHaveBeenCalledWith('BTG Ações', { signal: undefined });
+    expect(requested).toEqual([
+      '/api/wallet/wallets/simplified_list/',
+      '/api/wallet/wallets/201a2745-be0d-4c73-9a86-6c1468aa2a80/',
+      '/api/wallet/hierarchical_positions/201a2745-be0d-4c73-9a86-6c1468aa2a80/',
+    ]);
+
+    // Cash wallet (no walletType restriction)
+    requested.length = 0;
+    const cashRes = await tool.execute({ nome_carteira: 'BTG Caixa' });
+    expect(cashRes.isError).toBeUndefined();
+    expect(cashRes.structuredContent).toEqual({
+      mode: 'wallet',
+      wallet_id: '2bdb4b9d-ec6a-4faf-8863-4d76e484612d',
+      wallet_name: 'BTG Caixa',
+      wallet: cashWalletDetail,
+      hierarchical_positions: cashHierarchical,
+    });
+    expect(spyResolveWallet).toHaveBeenCalledWith('BTG Caixa', { signal: undefined });
+    expect(requested).toEqual([
+      '/api/wallet/wallets/2bdb4b9d-ec6a-4faf-8863-4d76e484612d/',
+      '/api/wallet/hierarchical_positions/2bdb4b9d-ec6a-4faf-8863-4d76e484612d/',
+    ]);
+  });
+
+  it('rejects invalid arguments and cross-field pagination combinations without calling fetch', async () => {
+    const { fetchFn, client, discovery } = createHarness(() => jsonResponse({}));
+    const tools = createFiaInvestTools(client, discovery);
+    const tool = getTool(tools, 'consultar_posicoes_carteira' as FiaInvestToolName);
+
+    const invalidCases: Array<{
+      args: Readonly<Record<string, unknown>>;
+      expectedText?: string;
+    }> = [
+      { args: { unknownKey: true } },
+      { args: { nome_carteira: '   ' } },
+      { args: { page: 0 } },
+      { args: { page: 1.5 } },
+      { args: { limite: 0 } },
+      { args: { limite: 101 } },
+      {
+        args: { nome_carteira: 'BTG Ações', page: 1 },
+        expectedText:
+          'Argumentos inválidos: page e limite só se aplicam ao modo consolidado (sem nome_carteira)',
+      },
+      {
+        args: { nome_carteira: 'BTG Ações', limite: 10 },
+        expectedText:
+          'Argumentos inválidos: page e limite só se aplicam ao modo consolidado (sem nome_carteira)',
+      },
+      {
+        args: { nome_carteira: 'BTG Ações', page: 2, limite: 50 },
+        expectedText:
+          'Argumentos inválidos: page e limite só se aplicam ao modo consolidado (sem nome_carteira)',
+      },
+    ];
+
+    for (const testCase of invalidCases) {
+      const result = await tool.execute(testCase.args);
+      expect(result.isError).toBe(true);
+      const text = (result.content[0] as { text: string }).text;
+      expect(text).toMatch(/^Argumentos inválidos:/);
+      if (testCase.expectedText) {
+        expect(text).toBe(testCase.expectedText);
+      }
+    }
+
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('handles 404 wallet not found, parallel 4xx/5xx upstream failures, and AbortSignal forwarding', async () => {
+    const simplifiedList = loadFixture('simplified-list.json');
+    const walletDetail = loadFixture('wallet-detail.json');
+    const hierarchicalPositions = loadFixture('hierarchical-positions.json');
+    const currentPositions = loadFixture('current-positions.json');
+    const accountOpenOptions = loadFixture('account-open-options.json');
+
+    // 1. Wallet not found (404)
+    const { client: notFoundClient, discovery: notFoundDiscovery } = createHarness((url) => {
+      if (url.pathname === '/api/wallet/wallets/simplified_list/') {
+        return jsonResponse(simplifiedList);
+      }
+      return jsonResponse({ detail: 'Not found' }, 404);
+    });
+    const notFoundTool = getTool(
+      createFiaInvestTools(notFoundClient, notFoundDiscovery),
+      'consultar_posicoes_carteira' as FiaInvestToolName,
+    );
+    const notFoundRes = await notFoundTool.execute({ nome_carteira: 'Carteira Inexistente' });
+    expect(notFoundRes.isError).toBe(true);
+    expect((notFoundRes.content[0] as { text: string }).text).toContain('Carteira Inexistente');
+
+    // 2. Parallel 4xx in wallet-scoped mode returns sanitized error
+    const { client: err4xxClient, discovery: err4xxDiscovery } = createHarness((url) => {
+      if (url.pathname === '/api/wallet/wallets/simplified_list/') {
+        return jsonResponse(simplifiedList);
+      }
+      if (url.pathname === '/api/wallet/wallets/201a2745-be0d-4c73-9a86-6c1468aa2a80/') {
+        return jsonResponse(walletDetail);
+      }
+      return jsonResponse({ detail: 'Carteira bloqueada' }, 403);
+    });
+    const err4xxTool = getTool(
+      createFiaInvestTools(err4xxClient, err4xxDiscovery),
+      'consultar_posicoes_carteira' as FiaInvestToolName,
+    );
+    const err4xxRes = await err4xxTool.execute({ nome_carteira: 'BTG Ações' });
+    expect(err4xxRes.isError).toBe(true);
+    expect((err4xxRes.content[0] as { text: string }).text).toContain('Carteira bloqueada');
+
+    // 3. Parallel 5xx in account-wide mode suppresses internal body
+    const { client: err5xxClient, discovery: err5xxDiscovery } = createHarness((url) => {
+      if (url.pathname === '/api/wallet/wallets/simplified_list/') {
+        return jsonResponse(simplifiedList);
+      }
+      if (url.pathname === '/api/wallet/current_positions/') {
+        return jsonResponse({ traceback: 'secret internal stack' }, 500);
+      }
+      return jsonResponse(accountOpenOptions);
+    });
+    const err5xxTool = getTool(
+      createFiaInvestTools(err5xxClient, err5xxDiscovery),
+      'consultar_posicoes_carteira' as FiaInvestToolName,
+    );
+    const err5xxRes = await err5xxTool.execute({});
+    expect(err5xxRes.isError).toBe(true);
+    expect((err5xxRes.content[0] as { text: string }).text).not.toContain('secret internal stack');
+
+    // 4. AbortSignal forwarding in both modes
+    const controller = new AbortController();
+    const receivedSignals: Array<AbortSignal | null | undefined> = [];
+    const { client: sigClient, discovery: sigDiscovery } = createHarness((url, init) => {
+      receivedSignals.push(init?.signal);
+      switch (url.pathname) {
+        case '/api/wallet/wallets/simplified_list/':
+          return jsonResponse(simplifiedList);
+        case '/api/wallet/current_positions/':
+          return jsonResponse(currentPositions);
+        case '/api/wallet/account_open_options_positions/':
+          return jsonResponse(accountOpenOptions);
+        case '/api/wallet/wallets/201a2745-be0d-4c73-9a86-6c1468aa2a80/':
+          return jsonResponse(walletDetail);
+        case '/api/wallet/hierarchical_positions/201a2745-be0d-4c73-9a86-6c1468aa2a80/':
+          return jsonResponse(hierarchicalPositions);
+        default:
+          return jsonResponse({}, 404);
+      }
+    });
+
+    const spyClientGet = vi.spyOn(sigClient, 'get');
+    const spyResolveWallet = vi.spyOn(sigDiscovery, 'resolveWallet');
+    const sigTool = getTool(
+      createFiaInvestTools(sigClient, sigDiscovery, controller.signal),
+      'consultar_posicoes_carteira' as FiaInvestToolName,
+    );
+
+    await sigTool.execute({});
+    await sigTool.execute({ nome_carteira: 'BTG Ações' });
+
+    expect(spyResolveWallet).toHaveBeenCalledWith('BTG Ações', { signal: controller.signal });
+    expect(spyClientGet).toHaveBeenCalledWith(
+      '/api/wallet/current_positions/',
+      undefined,
+      controller.signal,
+    );
+    expect(spyClientGet).toHaveBeenCalledWith(
+      '/api/wallet/hierarchical_positions/201a2745-be0d-4c73-9a86-6c1468aa2a80/',
+      undefined,
+      controller.signal,
+    );
+    expect(receivedSignals.length).toBeGreaterThan(0);
+    expect(receivedSignals.every((s) => s instanceof AbortSignal)).toBe(true);
   });
 });
