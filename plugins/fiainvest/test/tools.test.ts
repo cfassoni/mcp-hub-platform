@@ -253,18 +253,19 @@ describe('TSK-04.4 / TSK-04.13 14 Operational & Analytical Tools (plugins/fiainv
     expect(resEx.structuredContent).toEqual({ data: exercise });
 
     // 10. consultar_eventos_posicao
-    await getTool(tools, 'consultar_eventos_posicao').execute({});
+    const eventsTool = getTool(tools, 'consultar_eventos_posicao');
+    expect(eventsTool.inputSchema.properties).not.toHaveProperty('apenas_pendentes');
+    expect(eventsTool.description).toContain('is_applied');
+
+    await eventsTool.execute({});
     expect(requested).toContain('/api/wallet/position_events/');
 
-    await getTool(tools, 'consultar_eventos_posicao').execute({
+    await eventsTool.execute({
       ticker: ' BBAS3 ',
-      apenas_pendentes: true,
       page: 2,
       limite: 50,
     });
-    expect(requested).toContain(
-      '/api/wallet/position_events/?ticker=BBAS3&status=pending&page=2&page_size=50',
-    );
+    expect(requested).toContain('/api/wallet/position_events/?ticker=BBAS3&page=2&page_size=50');
 
     // 11. consultar_historico_operacoes
     await getTool(tools, 'consultar_historico_operacoes').execute({});
@@ -666,7 +667,7 @@ describe('TSK-04.4 / TSK-04.13 14 Operational & Analytical Tools (plugins/fiainv
       { tool: 'consultar_pnl_e_renda', args: { meses: 0 } },
       { tool: 'consultar_pnl_e_renda', args: { meses: 121 } },
       { tool: 'consultar_pnl_e_renda', args: { page: 0 } },
-      { tool: 'consultar_eventos_posicao', args: { apenas_pendentes: 'false' } },
+      { tool: 'consultar_eventos_posicao', args: { apenas_pendentes: true } },
       { tool: 'consultar_eventos_posicao', args: { ticker: '' } },
       { tool: 'consultar_eventos_posicao', args: { page: 0 } },
       { tool: 'consultar_eventos_posicao', args: { limite: 0 } },

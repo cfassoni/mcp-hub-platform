@@ -594,7 +594,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
     name: 'consultar_eventos_posicao',
     title: 'Consultar Eventos e Proventos de Posição',
     description:
-      'Consulta eventos corporativos, dividendos, JCP e proventos das posições em custódia, com filtros opcionais por ticker e pendência.',
+      'Consulta eventos corporativos, dividendos, JCP e proventos das posições em custódia (com filtro opcional por ticker e paginação). O endpoint não filtra por pendência no servidor; inspecione o campo is_applied (false = pendente, true = aplicado/liquidado) nos resultados.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -602,12 +602,6 @@ const TOOL_SPECS: readonly ToolSpec[] = [
           type: 'string',
           minLength: 1,
           description: 'Filtrar eventos por código do ativo (ex.: BBAS3).',
-        },
-        apenas_pendentes: {
-          type: 'boolean',
-          default: false,
-          description:
-            'Quando verdadeiro, filtra apenas eventos pendentes de pagamento/liquidação.',
         },
         page: PAGE_SCHEMA,
         limite: LIMITE_SCHEMA,
@@ -619,7 +613,6 @@ const TOOL_SPECS: readonly ToolSpec[] = [
       const ticker = optionalTrimmedString(args.ticker);
       const query: FiaInvestQueryParams = {
         ...(ticker !== undefined ? { ticker } : {}),
-        ...(args.apenas_pendentes === true ? { status: 'pending' } : {}),
         ...(args.page !== undefined ? { page: args.page as number } : {}),
         ...(args.limite !== undefined ? { page_size: args.limite as number } : {}),
       };

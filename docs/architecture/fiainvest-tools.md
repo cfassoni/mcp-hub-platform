@@ -255,15 +255,14 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
 ### 3.10 `consultar_eventos_posicao`
 
 - **Title (`pt-BR`):** `Consultar Eventos e Proventos de Posição`
-- **Description (`pt-BR`):** `Consulta eventos corporativos, dividendos, JCP e proventos das posições em custódia, com filtros opcionais por ticker e pendência.`
+- **Description (`pt-BR`):** `Consulta eventos corporativos, dividendos, JCP e proventos das posições em custódia (com filtro opcional por ticker e paginação). O endpoint não filtra por pendência no servidor; inspecione o campo is_applied (false = pendente, true = aplicado/liquidado) nos resultados.`
 - **`inputSchema`:**
   - `ticker` (`string`, optional, `minLength: 1`): `Filtrar eventos por código do ativo (ex.: BBAS3).`
-  - `apenas_pendentes` (`boolean`, optional, default `false`): `Quando verdadeiro, filtra apenas eventos pendentes de pagamento/liquidação.`
   - `page` (`integer`, optional, `minimum: 1`, default `1`): `Número da página para resultados paginados (inicia em 1).`
   - `limite` (`integer`, optional, `minimum: 1`, `maximum: 100`): `Quantidade máxima de itens retornados por página (1 a 100).`
   - `required`: `[]`
 - **Execution Flow:**
-  1. Build query: `{ ...(trimmedTicker ? { ticker: trimmedTicker } : {}), ...(apenas_pendentes ? { status: 'pending' } : {}), ...(page !== undefined ? { page } : {}), ...(limite !== undefined ? { page_size: limite } : {}) }`.
+  1. Build query: `{ ...(trimmedTicker ? { ticker: trimmedTicker } : {}), ...(page !== undefined ? { page } : {}), ...(limite !== undefined ? { page_size: limite } : {}) }`.
   2. `const data = await client.get('/api/wallet/position_events/', query, signal);`
   3. Return pass-through `ToolResult`.
 
