@@ -638,6 +638,93 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
     ]);
   });
 
+  it('surfaces bounded, sanitized non-HTML 4xx bodies while suppressing HTML and 5xx bodies (TSK-04.7)', async () => {
+    const { client, discovery } = createHarness(() => jsonResponse({}));
+    const tools = createFiaInvestTools(client, discovery);
+    const tool = getTool(tools, 'consultar_exercicio_opcoes');
+
+    // 1. JSON 400 body is surfaced after em-dash
+    vi.spyOn(client, 'get').mockRejectedValueOnce(
+      new UpstreamClientError({
+        message: 'FIA Invest API error 400 on /api/options_income/option_strategy_builder/',
+        status: 400,
+        pluginSlug: 'fiainvest',
+        upstreamEndpoint: '/api/options_income/option_strategy_builder/',
+        sanitizedBody: '  {"options_list":["Field is required."]}  ',
+      }),
+    );
+    const res400 = await tool.execute({});
+    expect(res400.isError).toBe(true);
+    expect((res400.content[0] as { text: string }).text).toBe(
+      'FIA Invest API error 400 on /api/options_income/option_strategy_builder/ — {"options_list":["Field is required."]}',
+    );
+
+    // 2. Secret material inside 4xx sanitizedBody is redacted
+    vi.spyOn(client, 'get').mockRejectedValueOnce(
+      new UpstreamClientError({
+        message: 'FIA Invest API error 401',
+        status: 401,
+        pluginSlug: 'fiainvest',
+        upstreamEndpoint: '/api/wallet/account_options_exercise/',
+        sanitizedBody: 'Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig password=topsecret',
+      }),
+    );
+    const res401 = await tool.execute({});
+    const text401 = (res401.content[0] as { text: string }).text;
+    expect(text401).not.toContain('eyJhbGciOiJIUzI1NiJ9');
+    expect(text401).not.toContain('topsecret');
+    expect(text401).toContain('FIA Invest API error 401 — ');
+    expect(text401).toContain('[REDACTED]');
+
+    // 3. >1000 char 4xx body is truncated to 1000 chars + '...'
+    const longBody = 'x'.repeat(1200);
+    vi.spyOn(client, 'get').mockRejectedValueOnce(
+      new UpstreamClientError({
+        message: 'FIA Invest API error 422',
+        status: 422,
+        pluginSlug: 'fiainvest',
+        upstreamEndpoint: '/api/wallet/account_options_exercise/',
+        sanitizedBody: longBody,
+      }),
+    );
+    const res422 = await tool.execute({});
+    expect((res422.content[0] as { text: string }).text).toBe(
+      `FIA Invest API error 422 — ${'x'.repeat(1000)}...`,
+    );
+
+    // 4. HTML 404 body and whitespace-only 400 body are suppressed
+    for (const suppressedBody of [
+      '  <!DOCTYPE html><html><body>Not Found</body></html>',
+      '<html><body>404</body></html>',
+      '   ',
+    ]) {
+      vi.spyOn(client, 'get').mockRejectedValueOnce(
+        new UpstreamClientError({
+          message: 'FIA Invest API error 404',
+          status: 404,
+          pluginSlug: 'fiainvest',
+          upstreamEndpoint: '/api/wallet/account_options_exercise/',
+          sanitizedBody: suppressedBody,
+        }),
+      );
+      const resHtml = await tool.execute({});
+      expect((resHtml.content[0] as { text: string }).text).toBe('FIA Invest API error 404');
+    }
+
+    // 5. 5xx body is suppressed
+    vi.spyOn(client, 'get').mockRejectedValueOnce(
+      new UpstreamClientError({
+        message: 'FIA Invest API error 500',
+        status: 500,
+        pluginSlug: 'fiainvest',
+        upstreamEndpoint: '/api/wallet/account_options_exercise/',
+        sanitizedBody: '{"traceback":"internal stack"}',
+      }),
+    );
+    const res500 = await tool.execute({});
+    expect((res500.content[0] as { text: string }).text).toBe('FIA Invest API error 500');
+  });
+
   it('keeps plugins/fiainvest/src/tools.ts free of node:*, process.env, Buffer, and /* v8 ignore */', () => {
     const toolsPath = fileURLToPath(new URL('../src/tools.ts', import.meta.url));
     const source = readFileSync(toolsPath, 'utf8');

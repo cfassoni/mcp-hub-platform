@@ -161,13 +161,39 @@ function toPassThroughResult(payload: unknown): ToolResult {
   };
 }
 
+const MAX_4XX_ERROR_DETAIL_CHARS = 1000;
+const HTML_BODY_PREFIX_RE = /^\s*<(?:!doctype|html)\b/i;
+
 function toExecutionErrorResult(error: unknown): ToolResult {
-  const text =
-    error instanceof UpstreamClientError
-      ? sanitizeUpstreamText(error.message)
-      : 'Erro interno ao executar ferramenta FIA Invest.';
+  if (!(error instanceof UpstreamClientError)) {
+    return {
+      content: [{ type: 'text', text: 'Erro interno ao executar ferramenta FIA Invest.' }],
+      isError: true,
+    };
+  }
+
+  const baseMessage = sanitizeUpstreamText(error.message);
+  const trimmedBody = error.sanitizedBody?.trim();
+  if (
+    error.status < 400 ||
+    error.status >= 500 ||
+    !trimmedBody ||
+    HTML_BODY_PREFIX_RE.test(trimmedBody)
+  ) {
+    return {
+      content: [{ type: 'text', text: baseMessage }],
+      isError: true,
+    };
+  }
+
+  const sanitizedDetail = sanitizeUpstreamText(trimmedBody);
+  const detail =
+    sanitizedDetail.length > MAX_4XX_ERROR_DETAIL_CHARS
+      ? `${sanitizedDetail.slice(0, MAX_4XX_ERROR_DETAIL_CHARS)}...`
+      : sanitizedDetail;
+
   return {
-    content: [{ type: 'text', text }],
+    content: [{ type: 'text', text: `${baseMessage} — ${detail}` }],
     isError: true,
   };
 }
