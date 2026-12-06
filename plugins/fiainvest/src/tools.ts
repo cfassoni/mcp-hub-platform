@@ -333,11 +333,13 @@ const TOOL_SPECS: readonly ToolSpec[] = [
     run: ({ client, signal }, args) => {
       const ticker = optionalTrimmedString(args.ticker);
       const query: FiaInvestQueryParams = {
-        ...(args.idiv !== undefined ? { idiv: args.idiv as boolean } : {}),
-        ...(args.market_maker !== undefined ? { market_maker: args.market_maker as boolean } : {}),
-        ...(args.ibov !== undefined ? { ibov: args.ibov as boolean } : {}),
-        ...(args.smll !== undefined ? { smll: args.smll as boolean } : {}),
-        ...(ticker !== undefined ? { ticker } : {}),
+        ...(args.idiv !== undefined ? { idiv: (args.idiv as boolean) ? 1 : 0 } : {}),
+        ...(args.market_maker !== undefined
+          ? { market_maker: (args.market_maker as boolean) ? 1 : 0 }
+          : {}),
+        ...(args.ibov !== undefined ? { ibov: (args.ibov as boolean) ? 1 : 0 } : {}),
+        ...(args.smll !== undefined ? { smll: (args.smll as boolean) ? 1 : 0 } : {}),
+        ...(ticker !== undefined ? { code: ticker } : {}),
       };
       return client.get('/api/plurii_ia/ranking_ia_sharpe/', query, signal);
     },

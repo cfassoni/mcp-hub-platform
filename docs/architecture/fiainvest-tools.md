@@ -165,7 +165,7 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
   - `ticker` (`string`, optional, `minLength: 1`): `Filtrar por código do ativo (ex.: PETR4).`
   - `required`: `[]`
 - **Execution Flow:**
-  1. Build query including only defined filters (`idiv`, `market_maker`, `ibov`, `smll`, and trimmed `ticker`).
+  1. Build query including only defined filters: serialize boolean `idiv`, `market_maker`, `ibov`, `smll` to `1` / `0`, and map trimmed `ticker` to `code`.
   2. `const data = await client.get('/api/plurii_ia/ranking_ia_sharpe/', query, signal);`
   3. Return pass-through `ToolResult`.
 

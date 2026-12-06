@@ -228,7 +228,19 @@ describe('TSK-04.4 13 Operational & Analytical Tools (plugins/fiainvest/src/tool
     });
     expect(resRankFiltered.isError).toBeUndefined();
     expect(requested).toContain(
-      '/api/plurii_ia/ranking_ia_sharpe/?idiv=true&market_maker=false&ibov=true&smll=false&ticker=PETR4',
+      '/api/plurii_ia/ranking_ia_sharpe/?idiv=1&market_maker=0&ibov=1&smll=0&code=PETR4',
+    );
+
+    const resRankVale = await getTool(tools, 'consultar_ranking_ia').execute({
+      idiv: true,
+      market_maker: true,
+      ibov: false,
+      smll: false,
+      ticker: 'VALE3',
+    });
+    expect(resRankVale.isError).toBeUndefined();
+    expect(requested).toContain(
+      '/api/plurii_ia/ranking_ia_sharpe/?idiv=1&market_maker=1&ibov=0&smll=0&code=VALE3',
     );
 
     // 7. consultar_exercicio_opcoes
