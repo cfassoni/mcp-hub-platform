@@ -399,3 +399,36 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 2. **Input/Output Contract:** Remove `apenas_pendentes` from `consultar_eventos_posicao.inputSchema.properties` (leaving `ticker`, `page`, `limite`) and remove `status: 'pending'` from the upstream query string. Update `description` (`pt-BR`) to clarify that the upstream endpoint does not filter server-side by pending status and clients should inspect `is_applied` (`false` = pendente, `true` = aplicado/liquidado).
 3. **Invariants & Failure Modes:** Only authentic DRF query parameters (`ticker`, `page`, `page_size`) are sent to `/api/wallet/position_events/`; `additionalProperties: false` rejects unknown arguments including `apenas_pendentes`.
 4. **Verification Criteria:** Pre-fix red test in `tools.test.ts` fails reproducibly while `apenas_pendentes` / `status=pending` remains; post-fix `npm run build`, `npm run gate` (100% V8 statement coverage), and `npm audit --audit-level=high` exit `0`.
+
+---
+
+## Epic 08 — Upstream Protection, Concurrency & Transport Resilience (Phase 4)
+
+> **Source & PO Decisions (2026-12-06):** Distilled from QA technical spec (`especifica_o_tecnica_protecaoo_de_upstream_e_concorrencia_mcp_fia_invest.md`) and codebase root-cause audit (`#94`, `docs/architecture/fiainvest-upstream-resilience.md`).
+> - **Timeout Invariant:** Keep `30_000 ms` minimum per upstream attempt inside the semaphore slot (`docs/rules/core-invariants.md §5`), while queued waiters abort immediately on `callerSignal`.
+> - **Market TTL Default:** Default `FIA_UPSTREAM_MARKET_TTL_MS=15000` (`15s`) for `consultar_monitor_opcoes` and `simular_estrutura_opcoes`, configurable to `0` for strict real-time.
+
+| ID | Task | Tier | Status | Dependencies | Acceptance Criteria (DoD) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **TSK-08.1** (#95) | Harden Streamable HTTP Concurrency, SSE Flushing & Session Stability | Complex | todo | #94 | Guard `res.headersSent`/`res.writableEnded` in `node-server.ts`, propagate `AbortController` on disconnect, call `res.flushHeaders()` + `res.setTimeout(0)` + `sseKeepaliveMs: 25_000`, wrap plugin dispatch in sanitized JSON-RPC `-32603`/`isError` boundaries, and run non-`initialize` batch items concurrently; 100% coverage. |
+| **TSK-08.2** (#96) | Upstream Concurrency Semaphore, Jitter Rate Shaping, Circuit Breaker & Header Hygiene | Complex | todo | #94 | Pure Web-Standards `UpstreamOriginGuard` (`MAX_CONCURRENCY=1`, jitter `150..400ms`, `429` `Retry-After`/`60s` + `3x 5xx` `30s` origin circuits), `TenantAuthCircuitBreaker` (`120s` on `403`/persistent `401`), no-retry `400`/`403`/`404`/`422`, web header hygiene, and zero-secret telemetry; 100% coverage. |
+| **TSK-08.3** (#97) | Per-Tenant Shared Runtime Pool & Hardened Single-Flight JWT Refresh | Complex | todo | TSK-08.2 | Bounded LRU `TenantRuntime` pool (`maxTenants = 200` keyed by `ctx.userId`) in `plugin.ts` sharing `FiaInvestClient` + `FiaInvestDiscovery` per tenant, proactive JWT `exp` (`30s` skew, `#68` empty-refresh safe) + caller-isolated single-flight refresh, token-generation guard, max-1 `401` retry, and `syncVaultTokens`; 100% coverage. |
+| **TSK-08.4** (#98) | Per-Tenant In-Flight Request Coalescing & Endpoint-Tiered LRU TTL Cache | Standard | todo | TSK-08.3 | Pure Web-Standards `plugins/fiainvest/src/cache.ts` with canonical keys, caller-isolated in-flight coalescing, and `200`-entry LRU cache (`300s`/`45s`/`15s` default tiers, HTTP `200 OK` only, `structuredClone`, auth bypass, internal `bypassCache` for `forceRefresh`); 100% coverage. |
+| **TSK-08.5** (#99) | End-to-End Concurrency, Pass-Through Fidelity & QA Acceptance Suite | Standard | todo | TSK-08.1, TSK-08.4 | Integrated gateway-to-plugin suite (`apps/mcp-gateway/test/fiainvest-resilience-e2e.test.ts`) verifying all 6 QA Spec §7 criteria, 14-tool pass-through fidelity, and multi-tenant isolation, plus `docs/log.md` milestone entry. |
+
+### Micro-Spec: `TSK-08.4` (#98) — Per-Tenant In-Flight Request Coalescing & Endpoint-Tiered LRU TTL Cache
+
+1. **Scope & Explicit Non-Scope:** *Scope:* New pure Web-Standards `plugins/fiainvest/src/cache.ts`, integration into `FiaInvestClient` (`plugins/fiainvest/src/client.ts`), internal `bypassCache` support in `FiaInvestDiscovery` (`plugins/fiainvest/src/discovery.ts`), barrel exports (`plugins/fiainvest/src/index.ts`), and `plugins/fiainvest/test/cache.test.ts`. *Non-Scope:* Exposing cache-bypass parameters on MCP tools, mutating/filtering upstream payloads, or caching `/api/auth/*` or non-`200` responses.
+2. **Input/Output Contract:**
+   - `buildRequestCacheKey(method, path, query?, body?)` normalizes `path`, sorts query params lexicographically (`key`, `value`) for `GET`, appends recursively sorted JSON body for `POST /api/options_income/option_strategy_builder/`, and returns `null` for `/api/auth/*` and other `POST` paths.
+   - `resolveEndpointTtlMs(method, path, marketTtlMs)` returns `300_000` (low-volatility/historical), `45_000` (account/wallet state), `marketTtlMs` (`15_000` default for `options_monitor_builder` & `option_strategy_builder`), or `0` (bypass).
+   - `createLruTtlCache(options?)` (`maxEntries = 200`) caches HTTP `200 OK` payloads only and returns `structuredClone(value)` on hit; `InFlightCoalescer` shares 1 upstream `Promise` across identical concurrent callers with caller-signal abort isolation.
+3. **Invariants & Failure Modes:** Zero `node:*`, zero `process.env`, zero `Buffer`, zero `/* v8 ignore */`; one caller aborting `callerSignal` throws `UpstreamClientError(499)` locally without cancelling siblings or evicting the shared flight; errors are never cached.
+4. **Verification Criteria:** Pre-implementation red test (`plugins/fiainvest/test/cache.test.ts`) fails reproducibly; post-implementation `npm run build`, `npm run gate` (100% V8 statement coverage), and `npm audit --audit-level=high` exit `0`.
+
+### Micro-Spec: `TSK-08.5` (#99) — End-to-End Concurrency, Pass-Through Fidelity & QA Acceptance Suite
+
+1. **Scope & Explicit Non-Scope:** *Scope:* New integration suite `apps/mcp-gateway/test/fiainvest-resilience-e2e.test.ts` exercising `createApp` + `createStreamableHttpHandler` + `createFiaInvestPlugin` against offline DRF fixtures, plus Epic 08 completion entry in `docs/log.md`. *Non-Scope:* Live network calls to `fiainvest.com` or changes to MCP tool schemas.
+2. **Input/Output Contract:** Tests verify: (a) 5 parallel tools on one `mcp-session-id` return `200` without session drop, (b) telemetry confirms `<= MAX_CONCURRENCY` + jitter pacing, (c) 2 identical parallel and within-TTL calls execute `1` upstream fetch, (d) expired JWT under 5 parallel calls executes `1` refresh and persists rotated tokens, (e) HTTP `429` (`Retry-After`) trips circuit breaker fail-fast, (f) all 14 tool payloads match raw upstream fixtures (preserving `account_user_email` PII stripping), and (g) Tenant A state never leaks to or blocks Tenant B.
+3. **Invariants & Failure Modes:** Deterministic fake clock/sleep/fetch injection (zero flaky wall-clock sleeps); zero `/* v8 ignore */`.
+4. **Verification Criteria:** `apps/mcp-gateway/test/fiainvest-resilience-e2e.test.ts`, `npm run build`, `npm run gate` (100% V8 statement coverage), and `npm audit --audit-level=high` exit `0`.
