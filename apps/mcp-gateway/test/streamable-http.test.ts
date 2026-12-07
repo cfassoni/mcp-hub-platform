@@ -7,6 +7,7 @@ import {
   DEFAULT_MCP_MAX_SESSIONS,
   DEFAULT_MCP_PROTOCOL_VERSION,
   DEFAULT_MCP_SESSION_TTL_MS,
+  DEFAULT_SSE_KEEPALIVE_MS,
   MCP_MAX_BODY_BYTES,
   MCP_PROTOCOL_VERSION_HEADER,
   MCP_SESSION_ID_HEADER,
@@ -21,6 +22,7 @@ import {
   type ResolveExecutionContextFn,
   type StreamableHttpOptions,
 } from '../src/index.js';
+import { DEFAULT_SSE_KEEPALIVE_MS as STREAMABLE_DEFAULT_SSE_KEEPALIVE_MS } from '../src/mcp/streamable-http.js';
 import { registerMcpSlugRouter } from '../src/mcp/slug-router.js';
 import { Hono } from 'hono';
 
@@ -804,6 +806,107 @@ describe('TSK-03.2 Official Streamable HTTP Transport (MCP 2026-07-28 + SEP-973)
       const endChunk = await reader!.read();
       expect(endChunk.done).toBe(true);
     });
+
+    it('exports DEFAULT_SSE_KEEPALIVE_MS === 25_000, defaults GET SSE keepalive to 25_000ms, and disables keepalive when sseKeepaliveMs is 0', async () => {
+      expect(DEFAULT_SSE_KEEPALIVE_MS).toBe(25_000);
+      expect(STREAMABLE_DEFAULT_SSE_KEEPALIVE_MS).toBe(25_000);
+
+      vi.useFakeTimers();
+      const defaultApp = createMountedRouterApp([createRichStubPlugin('fiainvest')]);
+      const { sessionId: defaultSessionId } = await initializeSession(defaultApp, 'fiainvest');
+
+      const defaultAc = new AbortController();
+      const defaultRes = await defaultApp.request(
+        new Request('http://localhost/fiainvest/mcp', {
+          method: 'GET',
+          headers: {
+            accept: 'text/event-stream',
+            [MCP_SESSION_ID_HEADER]: defaultSessionId,
+          },
+          signal: defaultAc.signal,
+        }),
+      );
+      expect(defaultRes.status).toBe(200);
+
+      const defaultReader = defaultRes.body!.getReader();
+      await vi.advanceTimersByTimeAsync(25_000);
+      const keepaliveChunk = await Promise.race([
+        defaultReader.read(),
+        Promise.resolve({ done: false, value: new TextEncoder().encode('TIMEOUT') }),
+      ]);
+      expect(new TextDecoder().decode(keepaliveChunk.value)).toBe(': keepalive\n\n');
+      defaultAc.abort();
+      await defaultReader.cancel();
+
+      const disabledApp = createMountedRouterApp([createRichStubPlugin('fiainvest')], {
+        sseKeepaliveMs: 0,
+      });
+      const { sessionId: disabledSessionId } = await initializeSession(disabledApp, 'fiainvest');
+
+      const disabledAc = new AbortController();
+      const disabledRes = await disabledApp.request(
+        new Request('http://localhost/fiainvest/mcp', {
+          method: 'GET',
+          headers: {
+            accept: 'text/event-stream',
+            [MCP_SESSION_ID_HEADER]: disabledSessionId,
+          },
+          signal: disabledAc.signal,
+        }),
+      );
+      expect(disabledRes.status).toBe(200);
+
+      const disabledReader = disabledRes.body!.getReader();
+      await vi.advanceTimersByTimeAsync(60_000);
+      const disabledResult = await Promise.race([
+        disabledReader.read().then(() => 'emitted'),
+        Promise.resolve('no-keepalive'),
+      ]);
+      expect(disabledResult).toBe('no-keepalive');
+      disabledAc.abort();
+      await disabledReader.cancel();
+    });
+
+    it('cleans up keepalive interval on enqueue failure and ignores late ticks after close', async () => {
+      vi.useFakeTimers();
+      let capturedCallback: (() => void) | undefined;
+      const realSetInterval = globalThis.setInterval;
+      vi.spyOn(globalThis, 'setInterval').mockImplementation(((
+        fn: () => void,
+        ms?: number,
+      ): ReturnType<typeof setInterval> => {
+        capturedCallback = fn;
+        return realSetInterval(fn, ms);
+      }) as typeof setInterval);
+
+      const app = createMountedRouterApp([createRichStubPlugin('fiainvest')], {
+        sseKeepaliveMs: 100,
+      });
+      const { sessionId } = await initializeSession(app, 'fiainvest');
+
+      const ac = new AbortController();
+      const res = await app.request(
+        new Request('http://localhost/fiainvest/mcp', {
+          method: 'GET',
+          headers: {
+            accept: 'text/event-stream',
+            [MCP_SESSION_ID_HEADER]: sessionId,
+          },
+          signal: ac.signal,
+        }),
+      );
+      expect(res.status).toBe(200);
+      expect(capturedCallback).toBeDefined();
+
+      vi.spyOn(TextEncoder.prototype, 'encode').mockImplementationOnce(() => {
+        throw new Error('stream closed');
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      capturedCallback?.();
+
+      ac.abort();
+      await res.body?.cancel();
+    });
   });
 
   describe('7. IMcpPlugin Primitives Dispatch & Error Boundaries', () => {
@@ -995,6 +1098,208 @@ describe('TSK-03.2 Official Streamable HTTP Transport (MCP 2026-07-28 + SEP-973)
       const genericText = JSON.stringify(genericBody.result);
       expect(genericText).not.toContain('my_raw_password_123');
       expect(genericText).toContain('[REDACTED]');
+    });
+
+    it('returns sanitized JSON-RPC -32603 with 200 OK and MCP-Session-Id preserved when IMcpPlugin methods throw', async () => {
+      const secretBearer = 'Bearer secret_upstream_jwt_abc.def.ghi';
+      const secretPassword = 'password=super_secret_pw_999';
+      let failResourceRead = false;
+      let failPromptGet = false;
+
+      const throwingPlugin: IMcpPlugin = {
+        metadata: {
+          id: 'id-throw',
+          slug: 'throwplug',
+          name: 'Throwing Plugin',
+          description: 'Throws in discovery and read/get',
+          category: 'investments',
+          version: '1.0.0',
+        },
+        getAuthRequirements: () => ({ authType: 'none' }),
+        registerResources: async () => {
+          if (!failResourceRead) {
+            throw new Error(`registerResources failed: Authorization: ${secretBearer}`);
+          }
+          return [
+            {
+              uri: 'mcp://throwplug/item',
+              name: 'Item',
+              read: async () => {
+                throw new Error(`resource.read failed: ${secretPassword}`);
+              },
+            },
+          ];
+        },
+        registerTools: async () => {
+          throw new Error(`registerTools failed: Authorization: ${secretBearer}`);
+        },
+        registerPrompts: async () => {
+          if (!failPromptGet) {
+            throw new Error(`registerPrompts failed: ${secretPassword}`);
+          }
+          return [
+            {
+              name: 'fail_prompt',
+              get: async () => {
+                throw new Error(`prompt.get failed: Authorization: ${secretBearer}`);
+              },
+            },
+          ];
+        },
+      };
+
+      const app = createMountedRouterApp([throwingPlugin]);
+      const { sessionId } = await initializeSession(app, 'throwplug');
+
+      const postRpc = async (id: number, method: string, params?: Record<string, unknown>) => {
+        const res = await app.request('/throwplug/mcp', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json',
+            [MCP_SESSION_ID_HEADER]: sessionId,
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
+        });
+        expect(res.status).toBe(200);
+        expect(res.headers.get(MCP_SESSION_ID_HEADER)).toBe(sessionId);
+        return (await res.json()) as JsonRpcResponse;
+      };
+
+      const resListBody = await postRpc(1, 'resources/list');
+      expect(resListBody.error?.code).toBe(-32603);
+      expect(resListBody.error?.message).not.toContain('secret_upstream_jwt_abc.def.ghi');
+      expect(resListBody.error?.message).toContain('[REDACTED]');
+
+      failResourceRead = true;
+      const resReadBody = await postRpc(2, 'resources/read', { uri: 'mcp://throwplug/item' });
+      expect(resReadBody.error?.code).toBe(-32603);
+      expect(resReadBody.error?.message).not.toContain('super_secret_pw_999');
+      expect(resReadBody.error?.message).toContain('[REDACTED]');
+
+      const toolsListBody = await postRpc(3, 'tools/list');
+      expect(toolsListBody.error?.code).toBe(-32603);
+      expect(toolsListBody.error?.message).not.toContain('secret_upstream_jwt_abc.def.ghi');
+      expect(toolsListBody.error?.message).toContain('[REDACTED]');
+
+      const toolsCallBody = await postRpc(4, 'tools/call', { name: 'any_tool' });
+      expect(toolsCallBody.error?.code).toBe(-32603);
+      expect(toolsCallBody.error?.message).not.toContain('secret_upstream_jwt_abc.def.ghi');
+      expect(toolsCallBody.error?.message).toContain('[REDACTED]');
+
+      const promptsListBody = await postRpc(5, 'prompts/list');
+      expect(promptsListBody.error?.code).toBe(-32603);
+      expect(promptsListBody.error?.message).not.toContain('super_secret_pw_999');
+      expect(promptsListBody.error?.message).toContain('[REDACTED]');
+
+      failPromptGet = true;
+      const promptsGetBody = await postRpc(6, 'prompts/get', { name: 'fail_prompt' });
+      expect(promptsGetBody.error?.code).toBe(-32603);
+      expect(promptsGetBody.error?.message).not.toContain('secret_upstream_jwt_abc.def.ghi');
+      expect(promptsGetBody.error?.message).toContain('[REDACTED]');
+
+      const nonErrorPlugin: IMcpPlugin = {
+        ...throwingPlugin,
+        metadata: { ...throwingPlugin.metadata, slug: 'nonerrplug' },
+        registerResources: async () => {
+          throw 'non-error failure';
+        },
+      };
+      const nonErrorApp = createMountedRouterApp([nonErrorPlugin]);
+      const { sessionId: nonErrorSessionId } = await initializeSession(nonErrorApp, 'nonerrplug');
+      const nonErrorRes = await nonErrorApp.request('/nonerrplug/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          [MCP_SESSION_ID_HEADER]: nonErrorSessionId,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'resources/list' }),
+      });
+      expect(nonErrorRes.status).toBe(200);
+      const nonErrorBody = (await nonErrorRes.json()) as JsonRpcResponse;
+      expect(nonErrorBody.error).toEqual({ code: -32603, message: 'Internal error' });
+    });
+
+    it('dispatches non-initialize JSON-RPC batch items concurrently while preserving response order', async () => {
+      let releaseFirst!: () => void;
+      const firstGate = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      const started: string[] = [];
+
+      const concurrentPlugin: IMcpPlugin = {
+        metadata: {
+          id: 'id-conc',
+          slug: 'concplug',
+          name: 'Concurrent Plugin',
+          description: 'Tests concurrent batch dispatch',
+          category: 'investments',
+          version: '1.0.0',
+        },
+        getAuthRequirements: () => ({ authType: 'none' }),
+        registerResources: async () => [],
+        registerTools: async () => [
+          {
+            name: 'slow_first',
+            description: 'Waits for second to start',
+            inputSchema: { type: 'object', properties: {} },
+            execute: async () => {
+              started.push('slow_first');
+              await Promise.race([
+                firstGate,
+                new Promise<void>((_, reject) =>
+                  setTimeout(() => reject(new Error('Batch did not run concurrently')), 50),
+                ),
+              ]);
+              return { content: [{ type: 'text', text: 'first-done' }] };
+            },
+          },
+          {
+            name: 'fast_second',
+            description: 'Resolves immediately and unblocks first',
+            inputSchema: { type: 'object', properties: {} },
+            execute: async () => {
+              started.push('fast_second');
+              releaseFirst();
+              return { content: [{ type: 'text', text: 'second-done' }] };
+            },
+          },
+        ],
+        registerPrompts: async () => [],
+      };
+
+      const app = createMountedRouterApp([concurrentPlugin]);
+      const { sessionId } = await initializeSession(app, 'concplug');
+
+      const batchRes = await app.request('/concplug/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          [MCP_SESSION_ID_HEADER]: sessionId,
+        },
+        body: JSON.stringify([
+          { jsonrpc: '2.0', id: 101, method: 'tools/call', params: { name: 'slow_first' } },
+          { jsonrpc: '2.0', id: 102, method: 'tools/call', params: { name: 'fast_second' } },
+        ]),
+      });
+
+      expect(batchRes.status).toBe(200);
+      const batchBody = (await batchRes.json()) as JsonRpcResponse[];
+      expect(started).toEqual(['slow_first', 'fast_second']);
+      expect(batchBody).toEqual([
+        {
+          jsonrpc: '2.0',
+          id: 101,
+          result: { content: [{ type: 'text', text: 'first-done' }] },
+        },
+        {
+          jsonrpc: '2.0',
+          id: 102,
+          result: { content: [{ type: 'text', text: 'second-done' }] },
+        },
+      ]);
     });
   });
 

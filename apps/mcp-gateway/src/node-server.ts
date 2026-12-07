@@ -43,7 +43,11 @@ export interface NodeGatewayServerHandle {
  * Converts a Node.js `IncomingMessage` into a Web-Standard `Request` whose URL is derived
  * exclusively from the configured authoritative `APP_BASE_URL` origin.
  */
-export function createNodeRequest(req: IncomingMessage, appBaseUrl: string): Request {
+export function createNodeRequest(
+  req: IncomingMessage,
+  appBaseUrl: string,
+  signal?: AbortSignal,
+): Request {
   const targetUrl = resolvePublicUrl(appBaseUrl, req.url ?? '/');
   const headers = new Headers();
 
@@ -59,7 +63,11 @@ export function createNodeRequest(req: IncomingMessage, appBaseUrl: string): Req
 
   const method = req.method ?? 'GET';
   if (method === 'GET' || method === 'HEAD') {
-    return new Request(targetUrl, { method, headers });
+    return new Request(targetUrl, {
+      method,
+      headers,
+      ...(signal !== undefined ? { signal } : {}),
+    });
   }
 
   const bodyStream = Readable.toWeb(req) as unknown as BodyInit;
@@ -68,6 +76,7 @@ export function createNodeRequest(req: IncomingMessage, appBaseUrl: string): Req
     headers,
     body: bodyStream,
     duplex: 'half',
+    ...(signal !== undefined ? { signal } : {}),
   };
   return new Request(targetUrl, init);
 }
@@ -81,6 +90,11 @@ export async function writeNodeResponse(
   res: ServerResponse,
   method?: string,
 ): Promise<void> {
+  if (res.headersSent || res.writableEnded || res.destroyed) {
+    await response.body?.cancel().catch(() => {});
+    return;
+  }
+
   res.statusCode = response.status;
 
   response.headers.forEach((value, key) => {
@@ -94,21 +108,44 @@ export async function writeNodeResponse(
     res.setHeader('set-cookie', setCookies);
   }
 
+  const isSse =
+    response.headers.get('content-type')?.toLowerCase().includes('text/event-stream') ?? false;
+  if (isSse) {
+    res.setTimeout?.(0);
+    res.flushHeaders?.();
+  }
+
   if (method === 'HEAD' || response.body === null) {
-    res.end();
+    if (!res.writableEnded) {
+      res.end();
+    }
     return;
   }
 
   const reader = response.body.getReader();
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (res.writableEnded || res.destroyed) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      res.write(value);
+      if (res.writableEnded || res.destroyed) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
     }
-    res.write(value);
+  } finally {
+    reader.releaseLock();
   }
 
-  res.end();
+  if (!res.writableEnded && !res.destroyed) {
+    res.end();
+  }
 }
 
 /**
@@ -138,9 +175,21 @@ export async function createNodeGatewayServer(
       const startedAt = Date.now();
       const method = req.method ?? 'GET';
       const pathOnly = (req.url ?? '/').split('?', 1)[0] ?? '/';
+      const abortController = new AbortController();
+      const onClose = (): void => {
+        if (!res.writableEnded) {
+          abortController.abort();
+        }
+      };
+      const onAbort = (): void => {
+        abortController.abort();
+      };
+      res.on('close', onClose);
+      req.on('aborted', onAbort);
+
       void (async () => {
         try {
-          const request = createNodeRequest(req, config.appBaseUrl);
+          const request = createNodeRequest(req, config.appBaseUrl, abortController.signal);
           const response = await app.fetch(request);
           await writeNodeResponse(response, res, req.method);
           console.info(
@@ -166,9 +215,18 @@ export async function createNodeGatewayServer(
               duration_ms: Date.now() - startedAt,
             }),
           );
-          res.statusCode = 500;
-          res.setHeader('content-type', 'application/json');
-          res.end(JSON.stringify({ error: 'Internal Server Error' }));
+          if (!res.headersSent && !res.writableEnded) {
+            res.statusCode = 500;
+            res.setHeader('content-type', 'application/json');
+          }
+          if (!res.writableEnded) {
+            res.end(
+              res.headersSent ? undefined : JSON.stringify({ error: 'Internal Server Error' }),
+            );
+          }
+        } finally {
+          res.off('close', onClose);
+          req.off('aborted', onAbort);
         }
       })();
     });
