@@ -1,6 +1,7 @@
 export {
   DEFAULT_FIAINVEST_BASE_URL,
   DEFAULT_FIAINVEST_TIMEOUT_MS,
+  DEFAULT_FIAINVEST_USER_AGENT,
   FIAINVEST_PLUGIN_SLUG,
   createFiaInvestClient,
 } from './client.js';
@@ -13,6 +14,23 @@ export type {
   FiaInvestRefreshResponse,
   FiaInvestTokens,
 } from './client.js';
+
+export {
+  createTenantAuthCircuitBreaker,
+  createUpstreamOriginGuard,
+  parseFiaInvestResilienceEnv,
+  parseRetryAfterSeconds,
+} from './upstream-guard.js';
+export type {
+  FiaInvestResilienceConfig,
+  TenantAuthCircuitBreaker,
+  TenantAuthCircuitBreakerOptions,
+  UpstreamOriginGuard,
+  UpstreamOriginGuardExecuteRequest,
+  UpstreamOriginGuardOptions,
+  UpstreamTelemetryEvent,
+  UpstreamTelemetryEventType,
+} from './upstream-guard.js';
 
 export { DEFAULT_DISCOVERY_CACHE_TTL_MS, createFiaInvestDiscovery } from './discovery.js';
 export type {

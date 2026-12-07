@@ -8,6 +8,8 @@ import {
   DEFAULT_FIAINVEST_TIMEOUT_MS,
   FIAINVEST_PLUGIN_SLUG,
   createFiaInvestClient,
+  createTenantAuthCircuitBreaker,
+  createUpstreamOriginGuard,
   type FiaInvestFetchFn,
   type FiaInvestLoginResponse,
   type FiaInvestTokens,
@@ -340,5 +342,176 @@ describe('TSK-04.1 FiaInvestClient & offline JSON fixtures', () => {
       expect(source).not.toMatch(/\bBuffer\b/);
       expect(source).not.toMatch(/v8 ignore/);
     }
+  });
+});
+
+describe('TSK-08.2 FiaInvestClient header hygiene, originGuard & authCircuitBreaker', () => {
+  it('sends canonical web header hygiene on GET and POST requests (with overridable userAgent)', async () => {
+    const capturedHeaders: { method: string; headers: Headers }[] = [];
+    const fetchFn = vi.fn<FiaInvestFetchFn>(async (_input, init) => {
+      capturedHeaders.push({
+        method: init?.method ?? 'GET',
+        headers: new Headers(init?.headers),
+      });
+      return jsonResponse({ ok: true });
+    });
+
+    const client = createFiaInvestClient({
+      fetchFn,
+      tokens: { access: 'tok-123', refresh: 'ref-123' },
+    });
+
+    await client.get('/api/user/accounts/');
+    await client.post('/api/pnl/account_cashflow/', { account_id: 1 });
+
+    expect(capturedHeaders).toHaveLength(2);
+    const [getCall, postCall] = capturedHeaders;
+    expect(getCall!.headers.get('accept')).toBe('application/json');
+    expect(getCall!.headers.get('accept-language')).toBe('pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7');
+    expect(getCall!.headers.get('user-agent')).toBeTruthy();
+    expect(getCall!.headers.get('referer')).toBe('https://fiainvest.com/');
+    expect(getCall!.headers.get('origin')).toBeNull();
+
+    expect(postCall!.headers.get('accept')).toBe('application/json');
+    expect(postCall!.headers.get('accept-language')).toBe('pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7');
+    expect(postCall!.headers.get('user-agent')).toBeTruthy();
+    expect(postCall!.headers.get('referer')).toBe('https://fiainvest.com/');
+    expect(postCall!.headers.get('origin')).toBe('https://fiainvest.com');
+
+    const customUaClient = createFiaInvestClient({
+      fetchFn,
+      tokens: { access: 'tok-123', refresh: 'ref-123' },
+      userAgent: 'CustomHubAgent/1.0',
+    });
+    await customUaClient.get('/api/user/accounts/');
+    expect(capturedHeaders[2]!.headers.get('user-agent')).toBe('CustomHubAgent/1.0');
+  });
+
+  it('routes requests through shared originGuard (serializing concurrency and enforcing 429 circuit)', async () => {
+    let nowMs = 1_000_000;
+    const originGuard = createUpstreamOriginGuard({
+      maxConcurrency: 1,
+      minDelayMs: 0,
+      maxDelayMs: 0,
+      now: () => nowMs,
+      sleep: async () => {},
+    });
+
+    const fetchFn = vi.fn<FiaInvestFetchFn>(
+      async () =>
+        new Response(JSON.stringify({ detail: 'rate limited' }), {
+          status: 429,
+          headers: { 'retry-after': '30' },
+        }),
+    );
+
+    const clientA = createFiaInvestClient({
+      fetchFn,
+      tokens: { access: 'tok-a', refresh: 'ref-a' },
+      originGuard,
+    });
+    const clientB = createFiaInvestClient({
+      fetchFn,
+      tokens: { access: 'tok-b', refresh: 'ref-b' },
+      originGuard,
+    });
+
+    // clientA hits 429 and trips the shared originGuard
+    await expect(clientA.get('/api/user/accounts/')).rejects.toMatchObject({
+      name: 'UpstreamClientError',
+      status: 429,
+      retryable: true,
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+
+    // clientB is immediately short-circuited by shared originGuard without calling fetchFn
+    await expect(clientB.get('/api/user/accounts/')).rejects.toMatchObject({
+      name: 'UpstreamClientError',
+      status: 429,
+      retryable: true,
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+
+    nowMs += 30_001;
+  });
+
+  it('integrates authCircuitBreaker: 403/persistent 401 trip 120s circuit, login resets it, 400/404/422 do not retry or trip', async () => {
+    const nowMs = 3_000_000;
+    const authCircuitBreaker = createTenantAuthCircuitBreaker({
+      now: () => nowMs,
+    });
+
+    let mode: '403' | '401' | '400' | '404' | '422' | '200' = '400';
+    const fetchFn = vi.fn<FiaInvestFetchFn>(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/auth/login/')) {
+        return jsonResponse({ access: 'fresh-access', refresh: 'fresh-refresh', user: { id: 1 } });
+      }
+      if (url.endsWith('/api/auth/token/refresh/')) {
+        return jsonResponse({ access: 'refreshed-access', refresh: 'refreshed-refresh' });
+      }
+      if (mode === '200') {
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({ detail: `status ${mode}` }, Number(mode));
+    });
+
+    const client = createFiaInvestClient({
+      fetchFn,
+      tokens: { access: 'tok', refresh: 'ref' },
+      authCircuitBreaker,
+    });
+
+    // 400, 404, 422 -> no retry, no auth circuit trip
+    for (const statusMode of ['400', '404', '422'] as const) {
+      mode = statusMode;
+      await expect(client.get('/api/wallet/wallets/')).rejects.toMatchObject({
+        name: 'UpstreamClientError',
+        status: Number(statusMode),
+        retryable: false,
+      });
+    }
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+
+    // 403 -> no retry, trips 120s auth circuit
+    mode = '403';
+    await expect(client.get('/api/wallet/wallets/')).rejects.toMatchObject({
+      name: 'UpstreamClientError',
+      status: 403,
+      retryable: false,
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(4);
+
+    // Subsequent call short-circuits without calling fetchFn
+    await expect(client.get('/api/wallet/wallets/')).rejects.toMatchObject({
+      name: 'UpstreamClientError',
+      status: 403,
+      retryable: false,
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(4);
+
+    // Successful login resets auth circuit
+    mode = '200';
+    await client.login('user@example.com', 'pw');
+    await expect(client.get('/api/wallet/wallets/')).resolves.toEqual({ ok: true });
+
+    // Persistent 401 (401 -> refresh -> 401) trips auth circuit
+    mode = '401';
+    const callsBeforePersistent401 = fetchFn.mock.calls.length;
+    await expect(client.get('/api/wallet/wallets/')).rejects.toMatchObject({
+      name: 'UpstreamClientError',
+      status: 401,
+      retryable: false,
+    });
+    const callsAfterPersistent401 = fetchFn.mock.calls.length;
+    expect(callsAfterPersistent401 - callsBeforePersistent401).toBe(3); // initial 401 + refresh + retry 401
+
+    // Subsequent call short-circuits without calling fetchFn
+    await expect(client.get('/api/wallet/wallets/')).rejects.toMatchObject({
+      name: 'UpstreamClientError',
+      status: 401,
+      retryable: false,
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(callsAfterPersistent401);
   });
 });
