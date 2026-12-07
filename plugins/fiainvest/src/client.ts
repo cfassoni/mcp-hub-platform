@@ -1,5 +1,14 @@
 import { UpstreamClientError } from '@mcphub/core';
 import {
+  DEFAULT_CACHE_MAX_ENTRIES,
+  DEFAULT_MARKET_TTL_MS,
+  awaitWithCallerSignal,
+  buildRequestCacheKey,
+  createInFlightCoalescer,
+  createLruTtlCache,
+  resolveEndpointTtlMs,
+} from './cache.js';
+import {
   createUpstreamOriginGuard,
   type TenantAuthCircuitBreaker,
   type UpstreamOriginGuard,
@@ -50,6 +59,11 @@ export interface FiaInvestRefreshResponse {
 /** Query parameter map accepted by `FiaInvestClient.get`. */
 export type FiaInvestQueryParams = Readonly<Record<string, string | number | boolean | undefined>>;
 
+/** Internal per-request options for `FiaInvestClient.get` and `FiaInvestClient.post`. */
+export interface FiaInvestRequestOptions {
+  readonly bypassCache?: boolean;
+}
+
 /** Configuration options for {@link createFiaInvestClient}. */
 export interface FiaInvestClientOptions {
   readonly baseUrl?: string;
@@ -62,6 +76,8 @@ export interface FiaInvestClientOptions {
   readonly userAgent?: string;
   readonly onTelemetry?: (event: UpstreamTelemetryEvent) => void;
   readonly now?: () => number;
+  readonly marketTtlMs?: number;
+  readonly cacheMaxEntries?: number;
 }
 
 /** Typed resilient HTTP client for the FIA Invest upstream API. */
@@ -70,8 +86,18 @@ export interface FiaInvestClient {
   syncVaultTokens(tokens: FiaInvestTokens): void;
   login(email: string, password: string, signal?: AbortSignal): Promise<FiaInvestLoginResponse>;
   refreshAccessToken(refreshToken?: string, signal?: AbortSignal): Promise<FiaInvestTokens>;
-  get<T>(path: string, query?: FiaInvestQueryParams, signal?: AbortSignal): Promise<T>;
-  post<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T>;
+  get<T>(
+    path: string,
+    query?: FiaInvestQueryParams,
+    signal?: AbortSignal,
+    requestOptions?: FiaInvestRequestOptions,
+  ): Promise<T>;
+  post<T>(
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+    requestOptions?: FiaInvestRequestOptions,
+  ): Promise<T>;
 }
 
 function normalizeBaseUrl(rawBaseUrl: string): string {
@@ -134,42 +160,6 @@ function extractJwtExpMs(token: string): number | null {
   }
 }
 
-function awaitWithCallerSignal<T>(
-  promise: Promise<T>,
-  endpointUrl: string,
-  callerSignal?: AbortSignal,
-): Promise<T> {
-  if (callerSignal === undefined) {
-    return promise;
-  }
-
-  return new Promise<T>((resolve, reject) => {
-    function onAbort(): void {
-      reject(
-        new UpstreamClientError({
-          message: 'FIA Invest refresh aborted by caller',
-          status: 499,
-          pluginSlug: FIAINVEST_PLUGIN_SLUG,
-          upstreamEndpoint: endpointUrl,
-          retryable: false,
-        }),
-      );
-    }
-
-    callerSignal.addEventListener('abort', onAbort, { once: true });
-    promise.then(
-      (value) => {
-        callerSignal.removeEventListener('abort', onAbort);
-        resolve(value);
-      },
-      (error: unknown) => {
-        callerSignal.removeEventListener('abort', onAbort);
-        reject(error);
-      },
-    );
-  });
-}
-
 /**
  * Creates a pure Web-Standards resilient HTTP client for `fiainvest.com` with
  * explicit `>= 30s` timeouts, singleflight `401` JWT refresh, and sanitized
@@ -188,6 +178,12 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
     });
   const authCircuitBreaker = options.authCircuitBreaker;
   const now = options.now ?? Date.now;
+  const marketTtlMs = options.marketTtlMs ?? DEFAULT_MARKET_TTL_MS;
+  const cache = createLruTtlCache({
+    maxEntries: options.cacheMaxEntries ?? DEFAULT_CACHE_MAX_ENTRIES,
+    now,
+  });
+  const coalescer = createInFlightCoalescer();
 
   let currentTokens: FiaInvestTokens | null = options.tokens ? { ...options.tokens } : null;
   let activeRefreshPromise: Promise<FiaInvestTokens> | null = null;
@@ -195,6 +191,7 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
   function syncVaultTokens(tokens: FiaInvestTokens): void {
     currentTokens = { ...tokens };
     authCircuitBreaker?.reset();
+    cache.clear();
   }
 
   async function executeJsonRequest<T>(
@@ -204,7 +201,8 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
     body: unknown,
     callerSignal?: AbortSignal,
   ): Promise<
-    { readonly ok: true; readonly data: T } | { readonly ok: false; readonly response: Response }
+    | { readonly ok: true; readonly status: number; readonly data: T }
+    | { readonly ok: false; readonly response: Response }
   > {
     const headers = new Headers({
       accept: 'application/json',
@@ -260,7 +258,7 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
       });
     }
 
-    return { ok: true, data: parsed as T };
+    return { ok: true, status: response.status, data: parsed as T };
   }
 
   async function toUpstreamHttpError(
@@ -355,7 +353,12 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
       });
     }
 
-    return awaitWithCallerSignal(activeRefreshPromise, refreshEndpointUrl, callerSignal);
+    return awaitWithCallerSignal(
+      activeRefreshPromise,
+      refreshEndpointUrl,
+      callerSignal,
+      'FIA Invest refresh aborted by caller',
+    );
   }
 
   async function refreshWithCircuitBreaker(
@@ -420,6 +423,7 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
     query: FiaInvestQueryParams | undefined,
     body: unknown,
     callerSignal?: AbortSignal,
+    requestOptions?: FiaInvestRequestOptions,
   ): Promise<T> {
     const endpointUrl = buildRequestUrl(baseOrigin, path, query);
     authCircuitBreaker?.check(endpointUrl);
@@ -434,66 +438,89 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
       });
     }
 
-    const expMs = extractJwtExpMs(currentTokens.access);
-    if (
-      expMs !== null &&
-      expMs - now() <= DEFAULT_PROACTIVE_REFRESH_SKEW_MS &&
-      currentTokens.refresh.length > 0
-    ) {
-      await refreshWithCircuitBreaker(currentTokens.refresh, endpointUrl, callerSignal);
+    const bypassCache = requestOptions?.bypassCache === true;
+    const cacheKey = buildRequestCacheKey(method, path, query, body);
+    const ttlMs = resolveEndpointTtlMs(method, path, marketTtlMs);
+
+    if (!bypassCache && cacheKey !== null && ttlMs > 0) {
+      const cached = cache.get<T>(cacheKey);
+      if (cached !== undefined) {
+        return cached;
+      }
     }
 
-    const usedAccess = currentTokens.access;
-    const firstAttempt = await executeJsonRequest<T>(
-      method,
-      endpointUrl,
-      usedAccess,
-      body,
-      callerSignal,
-    );
-    if (firstAttempt.ok) {
-      return firstAttempt.data;
-    }
+    const coalesceKey = bypassCache ? null : cacheKey;
+    const upstreamSignal = coalesceKey === null ? callerSignal : undefined;
 
-    if (firstAttempt.response.status === 403) {
-      authCircuitBreaker?.trip(403, endpointUrl);
-      throw await toUpstreamHttpError(firstAttempt.response, endpointUrl);
-    }
+    return coalescer.run(coalesceKey, endpointUrl, callerSignal, async () => {
+      const tokensAtStart = currentTokens!;
+      const expMs = extractJwtExpMs(tokensAtStart.access);
+      if (
+        expMs !== null &&
+        expMs - now() <= DEFAULT_PROACTIVE_REFRESH_SKEW_MS &&
+        tokensAtStart.refresh.length > 0
+      ) {
+        await refreshWithCircuitBreaker(tokensAtStart.refresh, endpointUrl, upstreamSignal);
+      }
 
-    if (firstAttempt.response.status !== 401) {
-      throw await toUpstreamHttpError(firstAttempt.response, endpointUrl);
-    }
-
-    let nextAccess: string;
-    if (currentTokens.access !== usedAccess) {
-      nextAccess = currentTokens.access;
-    } else if (currentTokens.refresh.length === 0) {
-      authCircuitBreaker?.trip(401, endpointUrl);
-      throw await toUpstreamHttpError(firstAttempt.response, endpointUrl);
-    } else {
-      const refreshed = await refreshWithCircuitBreaker(
-        currentTokens.refresh,
+      const usedAccess = currentTokens!.access;
+      const firstAttempt = await executeJsonRequest<T>(
+        method,
         endpointUrl,
-        callerSignal,
+        usedAccess,
+        body,
+        upstreamSignal,
       );
-      nextAccess = refreshed.access;
-    }
+      if (firstAttempt.ok) {
+        if (firstAttempt.status === 200 && cacheKey !== null && ttlMs > 0) {
+          cache.set(cacheKey, firstAttempt.data, ttlMs);
+        }
+        return firstAttempt.data;
+      }
 
-    const retryAttempt = await executeJsonRequest<T>(
-      method,
-      endpointUrl,
-      nextAccess,
-      body,
-      callerSignal,
-    );
-    if (retryAttempt.ok) {
-      return retryAttempt.data;
-    }
+      if (firstAttempt.response.status === 403) {
+        authCircuitBreaker?.trip(403, endpointUrl);
+        throw await toUpstreamHttpError(firstAttempt.response, endpointUrl);
+      }
 
-    if (retryAttempt.response.status === 401 || retryAttempt.response.status === 403) {
-      authCircuitBreaker?.trip(retryAttempt.response.status, endpointUrl);
-    }
-    throw await toUpstreamHttpError(retryAttempt.response, endpointUrl);
+      if (firstAttempt.response.status !== 401) {
+        throw await toUpstreamHttpError(firstAttempt.response, endpointUrl);
+      }
+
+      let nextAccess: string;
+      if (currentTokens!.access !== usedAccess) {
+        nextAccess = currentTokens!.access;
+      } else if (currentTokens!.refresh.length === 0) {
+        authCircuitBreaker?.trip(401, endpointUrl);
+        throw await toUpstreamHttpError(firstAttempt.response, endpointUrl);
+      } else {
+        const refreshed = await refreshWithCircuitBreaker(
+          currentTokens!.refresh,
+          endpointUrl,
+          upstreamSignal,
+        );
+        nextAccess = refreshed.access;
+      }
+
+      const retryAttempt = await executeJsonRequest<T>(
+        method,
+        endpointUrl,
+        nextAccess,
+        body,
+        upstreamSignal,
+      );
+      if (retryAttempt.ok) {
+        if (retryAttempt.status === 200 && cacheKey !== null && ttlMs > 0) {
+          cache.set(cacheKey, retryAttempt.data, ttlMs);
+        }
+        return retryAttempt.data;
+      }
+
+      if (retryAttempt.response.status === 401 || retryAttempt.response.status === 403) {
+        authCircuitBreaker?.trip(retryAttempt.response.status, endpointUrl);
+      }
+      throw await toUpstreamHttpError(retryAttempt.response, endpointUrl);
+    });
   }
 
   return {
@@ -501,9 +528,17 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
     syncVaultTokens,
     login,
     refreshAccessToken,
-    get: <T>(path: string, query?: FiaInvestQueryParams, signal?: AbortSignal) =>
-      authenticatedRequest<T>('GET', path, query, undefined, signal),
-    post: <T>(path: string, body?: unknown, signal?: AbortSignal) =>
-      authenticatedRequest<T>('POST', path, undefined, body, signal),
+    get: <T>(
+      path: string,
+      query?: FiaInvestQueryParams,
+      signal?: AbortSignal,
+      requestOptions?: FiaInvestRequestOptions,
+    ) => authenticatedRequest<T>('GET', path, query, undefined, signal, requestOptions),
+    post: <T>(
+      path: string,
+      body?: unknown,
+      signal?: AbortSignal,
+      requestOptions?: FiaInvestRequestOptions,
+    ) => authenticatedRequest<T>('POST', path, undefined, body, signal, requestOptions),
   };
 }

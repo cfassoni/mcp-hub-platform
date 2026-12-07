@@ -136,6 +136,9 @@ export function createFiaInvestPlugin(options: FiaInvestPluginOptions = {}): IMc
       ...(options.userAgent !== undefined ? { userAgent: options.userAgent } : {}),
       ...(options.now !== undefined ? { now: options.now } : {}),
       ...(options.onTelemetry !== undefined ? { onTelemetry: options.onTelemetry } : {}),
+      ...(options.resilience?.marketTtlMs !== undefined
+        ? { marketTtlMs: options.resilience.marketTtlMs }
+        : {}),
     });
   }
 
@@ -185,6 +188,9 @@ export function createFiaInvestPlugin(options: FiaInvestPluginOptions = {}): IMc
       ...(options.userAgent !== undefined ? { userAgent: options.userAgent } : {}),
       ...(options.now !== undefined ? { now: options.now } : {}),
       ...(options.onTelemetry !== undefined ? { onTelemetry: options.onTelemetry } : {}),
+      ...(options.resilience?.marketTtlMs !== undefined
+        ? { marketTtlMs: options.resilience.marketTtlMs }
+        : {}),
     });
     const discovery = createFiaInvestDiscovery(client, {
       ...(options.discoveryCacheTtlMs !== undefined

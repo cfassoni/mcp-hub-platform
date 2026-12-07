@@ -13,8 +13,27 @@ export type {
   FiaInvestLoginResponse,
   FiaInvestQueryParams,
   FiaInvestRefreshResponse,
+  FiaInvestRequestOptions,
   FiaInvestTokens,
 } from './client.js';
+
+export {
+  ACCOUNT_STATE_TTL_MS,
+  DEFAULT_CACHE_MAX_ENTRIES,
+  DEFAULT_MARKET_TTL_MS,
+  LOW_VOLATILITY_TTL_MS,
+  awaitWithCallerSignal,
+  buildRequestCacheKey,
+  createInFlightCoalescer,
+  createLruTtlCache,
+  resolveEndpointTtlMs,
+} from './cache.js';
+export type {
+  CacheQueryParams,
+  InFlightCoalescer,
+  LruTtlCache,
+  LruTtlCacheOptions,
+} from './cache.js';
 
 export {
   createTenantAuthCircuitBreaker,
