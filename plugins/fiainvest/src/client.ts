@@ -15,6 +15,9 @@ export const DEFAULT_FIAINVEST_BASE_URL = 'https://fiainvest.com';
 /** Default and minimum upstream HTTP request timeout in milliseconds. */
 export const DEFAULT_FIAINVEST_TIMEOUT_MS = 30_000;
 
+/** Default proactive JWT refresh skew in milliseconds (30 seconds before `exp`). */
+export const DEFAULT_PROACTIVE_REFRESH_SKEW_MS = 30_000;
+
 /** Default realistic browser User-Agent header sent on FIA Invest requests. */
 export const DEFAULT_FIAINVEST_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -58,11 +61,13 @@ export interface FiaInvestClientOptions {
   readonly authCircuitBreaker?: TenantAuthCircuitBreaker;
   readonly userAgent?: string;
   readonly onTelemetry?: (event: UpstreamTelemetryEvent) => void;
+  readonly now?: () => number;
 }
 
 /** Typed resilient HTTP client for the FIA Invest upstream API. */
 export interface FiaInvestClient {
   getTokens(): FiaInvestTokens | null;
+  syncVaultTokens(tokens: FiaInvestTokens): void;
   login(email: string, password: string, signal?: AbortSignal): Promise<FiaInvestLoginResponse>;
   refreshAccessToken(refreshToken?: string, signal?: AbortSignal): Promise<FiaInvestTokens>;
   get<T>(path: string, query?: FiaInvestQueryParams, signal?: AbortSignal): Promise<T>;
@@ -100,6 +105,71 @@ function isNonEmptyStringRecord(value: unknown): value is Readonly<Record<string
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function extractJwtExpMs(token: string): number | null {
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[1]) {
+    return null;
+  }
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const payload = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+    if (
+      typeof payload === 'object' &&
+      payload !== null &&
+      'exp' in payload &&
+      typeof payload.exp === 'number' &&
+      Number.isFinite(payload.exp)
+    ) {
+      return payload.exp * 1000;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function awaitWithCallerSignal<T>(
+  promise: Promise<T>,
+  endpointUrl: string,
+  callerSignal?: AbortSignal,
+): Promise<T> {
+  if (callerSignal === undefined) {
+    return promise;
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    function onAbort(): void {
+      reject(
+        new UpstreamClientError({
+          message: 'FIA Invest refresh aborted by caller',
+          status: 499,
+          pluginSlug: FIAINVEST_PLUGIN_SLUG,
+          upstreamEndpoint: endpointUrl,
+          retryable: false,
+        }),
+      );
+    }
+
+    callerSignal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        callerSignal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        callerSignal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 /**
  * Creates a pure Web-Standards resilient HTTP client for `fiainvest.com` with
  * explicit `>= 30s` timeouts, singleflight `401` JWT refresh, and sanitized
@@ -117,9 +187,15 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
       ...(options.onTelemetry !== undefined ? { onTelemetry: options.onTelemetry } : {}),
     });
   const authCircuitBreaker = options.authCircuitBreaker;
+  const now = options.now ?? Date.now;
 
   let currentTokens: FiaInvestTokens | null = options.tokens ? { ...options.tokens } : null;
   let activeRefreshPromise: Promise<FiaInvestTokens> | null = null;
+
+  function syncVaultTokens(tokens: FiaInvestTokens): void {
+    currentTokens = { ...tokens };
+    authCircuitBreaker?.reset();
+  }
 
   async function executeJsonRequest<T>(
     method: 'GET' | 'POST',
@@ -207,18 +283,11 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
     });
   }
 
-  async function performRefresh(
-    refreshToken: string,
-    callerSignal?: AbortSignal,
-  ): Promise<FiaInvestTokens> {
+  async function performRefresh(refreshToken: string): Promise<FiaInvestTokens> {
     const endpointUrl = buildRequestUrl(baseOrigin, '/api/auth/token/refresh/');
-    const result = await executeJsonRequest<FiaInvestRefreshResponse>(
-      'POST',
-      endpointUrl,
-      null,
-      { refresh: refreshToken },
-      callerSignal,
-    );
+    const result = await executeJsonRequest<FiaInvestRefreshResponse>('POST', endpointUrl, null, {
+      refresh: refreshToken,
+    });
 
     if (!result.ok) {
       throw await toUpstreamHttpError(result.response, endpointUrl);
@@ -258,25 +327,50 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
     refreshToken?: string,
     callerSignal?: AbortSignal,
   ): Promise<FiaInvestTokens> {
+    const refreshEndpointUrl = buildRequestUrl(baseOrigin, '/api/auth/token/refresh/');
+    if (callerSignal?.aborted) {
+      throw new UpstreamClientError({
+        message: 'FIA Invest refresh aborted by caller',
+        status: 499,
+        pluginSlug: FIAINVEST_PLUGIN_SLUG,
+        upstreamEndpoint: refreshEndpointUrl,
+        retryable: false,
+      });
+    }
+
     const tokenToUse = refreshToken ?? currentTokens?.refresh;
     if (tokenToUse === undefined || tokenToUse.length === 0) {
       throw new UpstreamClientError({
         message: 'FIA Invest refresh token is not available',
         status: 401,
         pluginSlug: FIAINVEST_PLUGIN_SLUG,
-        upstreamEndpoint: buildRequestUrl(baseOrigin, '/api/auth/token/refresh/'),
+        upstreamEndpoint: refreshEndpointUrl,
         retryable: false,
       });
     }
 
-    if (activeRefreshPromise !== null) {
-      return activeRefreshPromise;
+    if (activeRefreshPromise === null) {
+      activeRefreshPromise = performRefresh(tokenToUse).finally(() => {
+        activeRefreshPromise = null;
+      });
     }
 
-    activeRefreshPromise = performRefresh(tokenToUse, callerSignal).finally(() => {
-      activeRefreshPromise = null;
-    });
-    return activeRefreshPromise;
+    return awaitWithCallerSignal(activeRefreshPromise, refreshEndpointUrl, callerSignal);
+  }
+
+  async function refreshWithCircuitBreaker(
+    refreshToken: string,
+    endpointUrl: string,
+    callerSignal?: AbortSignal,
+  ): Promise<FiaInvestTokens> {
+    try {
+      return await refreshAccessToken(refreshToken, callerSignal);
+    } catch (error) {
+      if (error instanceof UpstreamClientError && (error.status === 401 || error.status === 403)) {
+        authCircuitBreaker?.trip(error.status, endpointUrl);
+      }
+      throw error;
+    }
   }
 
   async function login(
@@ -340,10 +434,20 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
       });
     }
 
+    const expMs = extractJwtExpMs(currentTokens.access);
+    if (
+      expMs !== null &&
+      expMs - now() <= DEFAULT_PROACTIVE_REFRESH_SKEW_MS &&
+      currentTokens.refresh.length > 0
+    ) {
+      await refreshWithCircuitBreaker(currentTokens.refresh, endpointUrl, callerSignal);
+    }
+
+    const usedAccess = currentTokens.access;
     const firstAttempt = await executeJsonRequest<T>(
       method,
       endpointUrl,
-      currentTokens.access,
+      usedAccess,
       body,
       callerSignal,
     );
@@ -360,20 +464,25 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
       throw await toUpstreamHttpError(firstAttempt.response, endpointUrl);
     }
 
-    let refreshed: FiaInvestTokens;
-    try {
-      refreshed = await refreshAccessToken(currentTokens.refresh, callerSignal);
-    } catch (error) {
-      if (error instanceof UpstreamClientError && (error.status === 401 || error.status === 403)) {
-        authCircuitBreaker?.trip(error.status, endpointUrl);
-      }
-      throw error;
+    let nextAccess: string;
+    if (currentTokens.access !== usedAccess) {
+      nextAccess = currentTokens.access;
+    } else if (currentTokens.refresh.length === 0) {
+      authCircuitBreaker?.trip(401, endpointUrl);
+      throw await toUpstreamHttpError(firstAttempt.response, endpointUrl);
+    } else {
+      const refreshed = await refreshWithCircuitBreaker(
+        currentTokens.refresh,
+        endpointUrl,
+        callerSignal,
+      );
+      nextAccess = refreshed.access;
     }
 
     const retryAttempt = await executeJsonRequest<T>(
       method,
       endpointUrl,
-      refreshed.access,
+      nextAccess,
       body,
       callerSignal,
     );
@@ -389,6 +498,7 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
 
   return {
     getTokens: () => (currentTokens ? { ...currentTokens } : null),
+    syncVaultTokens,
     login,
     refreshAccessToken,
     get: <T>(path: string, query?: FiaInvestQueryParams, signal?: AbortSignal) =>
