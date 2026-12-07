@@ -2,6 +2,7 @@ export {
   DEFAULT_FIAINVEST_BASE_URL,
   DEFAULT_FIAINVEST_TIMEOUT_MS,
   DEFAULT_FIAINVEST_USER_AGENT,
+  DEFAULT_PROACTIVE_REFRESH_SKEW_MS,
   FIAINVEST_PLUGIN_SLUG,
   createFiaInvestClient,
 } from './client.js';
@@ -50,5 +51,5 @@ export type { FiaInvestToolName } from './tools.js';
 export { FIAINVEST_PROMPT_NAMES, createFiaInvestPrompts } from './prompts.js';
 export type { FiaInvestPromptName } from './prompts.js';
 
-export { FIAINVEST_PLUGIN_METADATA, createFiaInvestPlugin } from './plugin.js';
+export { DEFAULT_MAX_TENANTS, FIAINVEST_PLUGIN_METADATA, createFiaInvestPlugin } from './plugin.js';
 export type { FiaInvestPluginOptions } from './plugin.js';

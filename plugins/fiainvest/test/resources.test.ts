@@ -7,6 +7,7 @@ import {
   FIAINVEST_RESOURCE_URIS,
   createFiaInvestClient,
   createFiaInvestResources,
+  createUpstreamOriginGuard,
   type FiaInvestFetchFn,
 } from '../src/index.js';
 
@@ -43,6 +44,12 @@ describe('TSK-04.3 8 Passive Context Resources (fiainvest://*)', () => {
     const requestedUrls: string[] = [];
     const client = createFiaInvestClient({
       tokens: { access: 'tok', refresh: 'ref' },
+      originGuard: createUpstreamOriginGuard({
+        maxConcurrency: 5,
+        minDelayMs: 0,
+        maxDelayMs: 0,
+        sleep: () => Promise.resolve(),
+      }),
       fetchFn: vi.fn<FiaInvestFetchFn>((input) => {
         const url = new URL(
           typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
