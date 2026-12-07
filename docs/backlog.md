@@ -295,7 +295,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | ID | Task | Tier | Status | Dependencies | Acceptance Criteria (DoD) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **TSK-06.0** (#60) | Gateway Runtime & Containerfile Plugin Wiring | Standard | done | TSK-04.5, TSK-05.3 | Wire `@mcphub/plugin-fiainvest`, `streamableHttp: true`, and plugin auth resolution into `createApp` / `createNodeGatewayServer` and `Containerfile` runtime stage. |
-| **TSK-06.1** | 60-Day Inactivity Purge Worker | Standard | todo | TSK-01.4 | Scheduled job (Podman/VPS timer or cron; Cloudflare Cron Trigger deferred with D1) cascading deletion for `last_activity_at < NOW() - 60 days`. |
+| **TSK-06.1** | 60-Day Inactivity Purge Worker | Standard | done | TSK-01.4 | Scheduled job (Podman/VPS timer or cron; Cloudflare Cron Trigger deferred with D1) cascading deletion for `last_activity_at < NOW() - 60 days`. |
 | **TSK-06.2** (#2) | GitHub Actions CI Pipeline | Standard | done | TSK-01.1 | Automated workflow running `npm run gate` and security/SCA checks on PRs. |
 | **TSK-06.3** | End-to-End Multi-Client Homologation | Complex | todo | TSK-04.5, TSK-05.3 | Verified live connections from Claude Desktop, Claude Web, ChatGPT, and Cursor. |
 | **TSK-06.4** (#9) | Support SEP-2640 MCP Skills Extension | Complex | todo | TSK-03.2, TSK-04.5 | Late Phase 4 / Post-MVP: standalone spec and SEP-2640 Skills Extension support across gateway and plugins for compliant harnesses. |
@@ -328,6 +328,19 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 4. **Verification Criteria:**
    - Pre-fix `npm test` fails reproducibly on `test/ci-workflow.test.ts` while `.github/workflows/ci.yml` is absent.
    - Post-fix `npm run build` and `npm run gate` exit `0` with all suites passing and `100%` statement coverage.
+
+### Micro-Spec: `TSK-06.1` — 60-Day Inactivity Purge Worker
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* Add Web-Standards purge core (`apps/mcp-gateway/src/purge.ts`), Node.js 26 purge worker (`apps/mcp-gateway/src/purge-worker.ts`), thin CLI entrypoint (`apps/mcp-gateway/bin/purge-inactive-users.mjs`), example Podman/VPS systemd timer/service (`deploy/mcphub-purge.service`, `deploy/mcphub-purge.timer`), and `apps/mcp-gateway/test/purge.test.ts`. Reuse `USER_INACTIVITY_TTL_DAYS` parsing from `apps/mcp-gateway/src/config.ts`.
+   - *Non-Scope:* Changing `SqliteStorageDriver.purgeInactiveUsers` SQL/schema, adding background timers to `node-server.ts`, or Cloudflare Workers Cron Triggers (deferred with D1 `TSK-01.5`).
+2. **Input/Output Contract:**
+   - `computeInactivityCutoffIso(now, ttlDays)` returns ISO-8601 UTC `now - ttlDays * 86_400_000` (validating `ttlDays >= 1` safe integer and valid `Date`); `executeInactivityPurge({ storage, ttlDays, now })` delegates to `storage.purgeInactiveUsers(cutoffIso)` and returns `{ deletedCount, cutoffIso, ttlDays, executedAtIso }`.
+   - `parsePurgeWorkerConfig(env)` validates `SQLITE_PATH` and `USER_INACTIVITY_TTL_DAYS` (default `60`); `runInactivityPurgeWorker(env)` opens `SqliteStorageDriver`, runs `migrate()`, executes purge, logs sanitized JSON (`event: 'inactivity_purge_completed'`), and closes `storage` in `finally`.
+3. **Invariants & Failure Modes:**
+   - `apps/mcp-gateway/src/purge.ts` remains strictly Web Standards (zero `node:*`, zero `process.env`); cascading deletion removes `user_credentials`, `oauth_auth_codes`, `oauth_tokens`, and `web_sessions` for `last_activity_at < cutoffIso` while preserving boundary and active users; zero PII/secret logging; zero `/* v8 ignore */`.
+4. **Verification Criteria:**
+   - Red test in `apps/mcp-gateway/test/purge.test.ts` fails pre-implementation; post-implementation `npm run build`, `npm run gate` (100% statement coverage), and `npm audit --audit-level=high` exit `0`.
 
 ---
 

@@ -1,0 +1,7 @@
+[Unit]
+Description=MCP Hub Platform 60-day inactivity user purge
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/podman exec mcphub-local node apps/mcp-gateway/bin/purge-inactive-users.mjs

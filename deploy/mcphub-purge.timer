@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily schedule for MCP Hub Platform 60-day inactivity purge
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target
