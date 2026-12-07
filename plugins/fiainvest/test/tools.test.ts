@@ -8,6 +8,7 @@ import {
   createFiaInvestClient,
   createFiaInvestDiscovery,
   createFiaInvestTools,
+  createUpstreamOriginGuard,
   type FiaInvestFetchFn,
   type FiaInvestToolName,
 } from '../src/index.js';
@@ -38,6 +39,11 @@ function createHarness(
   const client = createFiaInvestClient({
     tokens: { access: 'tok-synthetic', refresh: 'ref-synthetic' },
     fetchFn,
+    originGuard: createUpstreamOriginGuard({
+      minDelayMs: 0,
+      maxDelayMs: 0,
+      sleep: async () => {},
+    }),
   });
 
   const discovery = createFiaInvestDiscovery(client, {

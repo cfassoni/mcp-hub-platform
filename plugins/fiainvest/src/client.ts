@@ -1,4 +1,10 @@
 import { UpstreamClientError } from '@mcphub/core';
+import {
+  createUpstreamOriginGuard,
+  type TenantAuthCircuitBreaker,
+  type UpstreamOriginGuard,
+  type UpstreamTelemetryEvent,
+} from './upstream-guard.js';
 
 /** Canonical plugin slug for the FIA Invest connector. */
 export const FIAINVEST_PLUGIN_SLUG = 'fiainvest';
@@ -8,6 +14,10 @@ export const DEFAULT_FIAINVEST_BASE_URL = 'https://fiainvest.com';
 
 /** Default and minimum upstream HTTP request timeout in milliseconds. */
 export const DEFAULT_FIAINVEST_TIMEOUT_MS = 30_000;
+
+/** Default realistic browser User-Agent header sent on FIA Invest requests. */
+export const DEFAULT_FIAINVEST_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 /** Web-Standard `fetch` function signature used for dependency injection. */
 export type FiaInvestFetchFn = (
@@ -44,6 +54,10 @@ export interface FiaInvestClientOptions {
   readonly timeoutMs?: number;
   readonly tokens?: FiaInvestTokens;
   readonly onTokensRefreshed?: (tokens: FiaInvestTokens) => Promise<void> | void;
+  readonly originGuard?: UpstreamOriginGuard;
+  readonly authCircuitBreaker?: TenantAuthCircuitBreaker;
+  readonly userAgent?: string;
+  readonly onTelemetry?: (event: UpstreamTelemetryEvent) => void;
 }
 
 /** Typed resilient HTTP client for the FIA Invest upstream API. */
@@ -82,21 +96,6 @@ function buildRequestUrl(baseOrigin: string, path: string, query?: FiaInvestQuer
   return url.toString();
 }
 
-function composeSignal(timeoutMs: number, callerSignal?: AbortSignal): AbortSignal {
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  if (callerSignal === undefined) {
-    return timeoutSignal;
-  }
-  return AbortSignal.any([callerSignal, timeoutSignal]);
-}
-
-function isAbortWithoutTimeout(error: unknown, callerSignal?: AbortSignal): boolean {
-  if (callerSignal?.aborted) {
-    return true;
-  }
-  return error instanceof DOMException && error.name === 'AbortError';
-}
-
 function isNonEmptyStringRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -110,6 +109,14 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
   const baseOrigin = normalizeBaseUrl(options.baseUrl ?? DEFAULT_FIAINVEST_BASE_URL);
   const fetchFn: FiaInvestFetchFn = options.fetchFn ?? globalThis.fetch;
   const timeoutMs = normalizeTimeoutMs(options.timeoutMs ?? DEFAULT_FIAINVEST_TIMEOUT_MS);
+  const userAgent = options.userAgent ?? DEFAULT_FIAINVEST_USER_AGENT;
+  const originGuard =
+    options.originGuard ??
+    createUpstreamOriginGuard({
+      timeoutMs,
+      ...(options.onTelemetry !== undefined ? { onTelemetry: options.onTelemetry } : {}),
+    });
+  const authCircuitBreaker = options.authCircuitBreaker;
 
   let currentTokens: FiaInvestTokens | null = options.tokens ? { ...options.tokens } : null;
   let activeRefreshPromise: Promise<FiaInvestTokens> | null = null;
@@ -123,7 +130,15 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
   ): Promise<
     { readonly ok: true; readonly data: T } | { readonly ok: false; readonly response: Response }
   > {
-    const headers = new Headers({ accept: 'application/json' });
+    const headers = new Headers({
+      accept: 'application/json',
+      'accept-language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
+      'user-agent': userAgent,
+      referer: `${baseOrigin}/`,
+    });
+    if (method === 'POST') {
+      headers.set('origin', baseOrigin);
+    }
     if (accessToken !== null) {
       headers.set('authorization', `Bearer ${accessToken}`);
     }
@@ -131,7 +146,6 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
     const init: RequestInit = {
       method,
       headers,
-      signal: composeSignal(timeoutMs, callerSignal),
     };
 
     if (body !== undefined) {
@@ -139,27 +153,19 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
       init.body = JSON.stringify(body);
     }
 
-    let response: Response;
-    try {
-      response = await fetchFn(endpointUrl, init);
-    } catch (error) {
-      if (isAbortWithoutTimeout(error, callerSignal)) {
-        throw new UpstreamClientError({
-          message: 'Upstream request aborted by caller',
-          status: 499,
-          pluginSlug: FIAINVEST_PLUGIN_SLUG,
-          upstreamEndpoint: endpointUrl,
-          retryable: false,
-        });
-      }
-      throw new UpstreamClientError({
-        message: 'Upstream request timed out or failed',
-        status: 504,
-        pluginSlug: FIAINVEST_PLUGIN_SLUG,
-        upstreamEndpoint: endpointUrl,
-        retryable: true,
-      });
-    }
+    const response = await originGuard.execute(
+      {
+        method,
+        endpointUrl,
+        ...(callerSignal !== undefined ? { callerSignal } : {}),
+        timeoutMs,
+      },
+      (attemptSignal) =>
+        fetchFn(endpointUrl, {
+          ...init,
+          signal: attemptSignal,
+        }),
+    );
 
     if (!response.ok) {
       return { ok: false, response };
@@ -310,6 +316,7 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
       access: payload.access,
       refresh: payload.refresh,
     };
+    authCircuitBreaker?.reset();
     return payload;
   }
 
@@ -321,6 +328,8 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
     callerSignal?: AbortSignal,
   ): Promise<T> {
     const endpointUrl = buildRequestUrl(baseOrigin, path, query);
+    authCircuitBreaker?.check(endpointUrl);
+
     if (currentTokens === null || currentTokens.access.length === 0) {
       throw new UpstreamClientError({
         message: 'FIA Invest access token is not available',
@@ -342,11 +351,25 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
       return firstAttempt.data;
     }
 
+    if (firstAttempt.response.status === 403) {
+      authCircuitBreaker?.trip(403, endpointUrl);
+      throw await toUpstreamHttpError(firstAttempt.response, endpointUrl);
+    }
+
     if (firstAttempt.response.status !== 401) {
       throw await toUpstreamHttpError(firstAttempt.response, endpointUrl);
     }
 
-    const refreshed = await refreshAccessToken(currentTokens.refresh, callerSignal);
+    let refreshed: FiaInvestTokens;
+    try {
+      refreshed = await refreshAccessToken(currentTokens.refresh, callerSignal);
+    } catch (error) {
+      if (error instanceof UpstreamClientError && (error.status === 401 || error.status === 403)) {
+        authCircuitBreaker?.trip(error.status, endpointUrl);
+      }
+      throw error;
+    }
+
     const retryAttempt = await executeJsonRequest<T>(
       method,
       endpointUrl,
@@ -358,6 +381,9 @@ export function createFiaInvestClient(options: FiaInvestClientOptions = {}): Fia
       return retryAttempt.data;
     }
 
+    if (retryAttempt.response.status === 401 || retryAttempt.response.status === 403) {
+      authCircuitBreaker?.trip(retryAttempt.response.status, endpointUrl);
+    }
     throw await toUpstreamHttpError(retryAttempt.response, endpointUrl);
   }
 
