@@ -994,11 +994,7 @@ describe('TSK-04.13 consultar_posicoes_carteira Custody Tool', () => {
       current_positions: currentPositions,
       account_open_options_positions: accountOpenOptions,
     });
-    expect(requested).toEqual([
-      '/api/wallet/wallets/simplified_list/',
-      '/api/wallet/current_positions/?page=2&page_size=50',
-      '/api/wallet/account_open_options_positions/',
-    ]);
+    expect(requested).toEqual(['/api/wallet/current_positions/?page=2&page_size=50']);
   });
 
   it('executes wallet-scoped mode for both stock and cash wallets via discovery.resolveWallet', async () => {

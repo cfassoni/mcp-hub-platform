@@ -39,6 +39,7 @@ describe('TSK-04.2 Dynamic Wallet & Option Expiration Discovery', () => {
     const client = createFiaInvestClient({
       fetchFn,
       tokens: { access: 'tok', refresh: 'ref' },
+      now: () => nowMs,
     });
     const discovery = createFiaInvestDiscovery(client, { now: () => nowMs });
     expect(DEFAULT_DISCOVERY_CACHE_TTL_MS).toBe(300_000);

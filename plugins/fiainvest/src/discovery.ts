@@ -167,6 +167,7 @@ export function createFiaInvestDiscovery(
         ? { wallet_type: walletOptions.walletType }
         : undefined,
       walletOptions.signal,
+      walletOptions.forceRefresh === true || cacheTtlMs === 0 ? { bypassCache: true } : undefined,
     );
     const wallets = parseSimplifiedWalletList(payload);
     if (cacheTtlMs > 0) {
@@ -249,7 +250,12 @@ export function createFiaInvestDiscovery(
       return expirationCache.value;
     }
 
-    const payload = await client.get<unknown>(EXPIRATION_DATES_PATH, undefined, expOptions.signal);
+    const payload = await client.get<unknown>(
+      EXPIRATION_DATES_PATH,
+      undefined,
+      expOptions.signal,
+      expOptions.forceRefresh === true || cacheTtlMs === 0 ? { bypassCache: true } : undefined,
+    );
     const dates = parseExpirationDates(payload);
     if (cacheTtlMs > 0) {
       expirationCache = { value: dates, expiresAtMs: currentMs + cacheTtlMs };
