@@ -16,6 +16,7 @@ export const MCP_SESSION_ID_HEADER = 'mcp-session-id' as const;
 export const MCP_MAX_BODY_BYTES = 1_048_576;
 export const DEFAULT_MCP_SESSION_TTL_MS = 3_600_000;
 export const DEFAULT_MCP_MAX_SESSIONS = 10_000;
+export const DEFAULT_SSE_KEEPALIVE_MS = 25_000;
 
 export type McpProtocolVersion = (typeof SUPPORTED_MCP_PROTOCOL_VERSIONS)[number];
 
@@ -363,7 +364,7 @@ async function readBoundedJsonBody(
 function handleGetSseStream(
   request: Request,
   session: McpSessionRecord,
-  sseKeepaliveMs: number | undefined,
+  sseKeepaliveMs: number,
 ): Response {
   let closed = false;
   let keepaliveTimer: ReturnType<typeof setInterval> | undefined;
@@ -395,9 +396,16 @@ function handleGetSseStream(
         return;
       }
       request.signal.addEventListener('abort', onAbort, { once: true });
-      if (sseKeepaliveMs !== undefined && sseKeepaliveMs > 0) {
+      if (sseKeepaliveMs > 0) {
         keepaliveTimer = setInterval(() => {
-          controller.enqueue(textEncoder.encode(': keepalive\n\n'));
+          if (closed) {
+            return;
+          }
+          try {
+            controller.enqueue(textEncoder.encode(': keepalive\n\n'));
+          } catch {
+            cleanup(false);
+          }
         }, sseKeepaliveMs);
       }
     },
@@ -435,6 +443,13 @@ async function executeToolSafely(
       isError: true,
     };
   }
+}
+
+function sanitizeErrorMessage(err: unknown): string {
+  if (err instanceof Error) {
+    return sanitizeUpstreamText(err.message) || 'Internal error';
+  }
+  return 'Internal error';
 }
 
 function isStringRecord(value: unknown): value is Record<string, string> {
@@ -498,54 +513,66 @@ async function dispatchJsonRpcMethod(
   }
 
   if (method === 'resources/list') {
-    const items = await plugin.registerResources(execCtx);
-    return {
-      response: {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          resources: items.map(({ uri, name, description, mimeType }) => ({
-            uri,
-            name,
-            ...(description !== undefined ? { description } : {}),
-            ...(mimeType !== undefined ? { mimeType } : {}),
-          })),
+    try {
+      const items = await plugin.registerResources(execCtx);
+      return {
+        response: {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            resources: items.map(({ uri, name, description, mimeType }) => ({
+              uri,
+              name,
+              ...(description !== undefined ? { description } : {}),
+              ...(mimeType !== undefined ? { mimeType } : {}),
+            })),
+          },
         },
-      },
-    };
+      };
+    } catch (err) {
+      return { response: jsonRpcErrorResponse(id, -32603, sanitizeErrorMessage(err)) };
+    }
   }
 
   if (method === 'resources/read') {
     if (!isPlainObject(params) || typeof params['uri'] !== 'string' || params['uri'].length === 0) {
       return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
     }
-    const uri = params['uri'];
-    const items = await plugin.registerResources(execCtx);
-    const resource = items.find((item) => item.uri === uri);
-    if (resource === undefined) {
-      return { response: jsonRpcErrorResponse(id, -32002, 'Resource not found') };
+    try {
+      const uri = params['uri'];
+      const items = await plugin.registerResources(execCtx);
+      const resource = items.find((item) => item.uri === uri);
+      if (resource === undefined) {
+        return { response: jsonRpcErrorResponse(id, -32002, 'Resource not found') };
+      }
+      const contents = await resource.read(uri);
+      return { response: { jsonrpc: '2.0', id, result: { contents } } };
+    } catch (err) {
+      return { response: jsonRpcErrorResponse(id, -32603, sanitizeErrorMessage(err)) };
     }
-    const contents = await resource.read(uri);
-    return { response: { jsonrpc: '2.0', id, result: { contents } } };
   }
 
   if (method === 'tools/list') {
-    const items = await plugin.registerTools(execCtx);
-    return {
-      response: {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          tools: items.map(({ name, title, description, inputSchema, annotations }) => ({
-            name,
-            ...(title !== undefined ? { title } : {}),
-            description,
-            inputSchema,
-            ...(annotations !== undefined ? { annotations } : {}),
-          })),
+    try {
+      const items = await plugin.registerTools(execCtx);
+      return {
+        response: {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            tools: items.map(({ name, title, description, inputSchema, annotations }) => ({
+              name,
+              ...(title !== undefined ? { title } : {}),
+              description,
+              inputSchema,
+              ...(annotations !== undefined ? { annotations } : {}),
+            })),
+          },
         },
-      },
-    };
+      };
+    } catch (err) {
+      return { response: jsonRpcErrorResponse(id, -32603, sanitizeErrorMessage(err)) };
+    }
   }
 
   if (method === 'tools/call') {
@@ -557,31 +584,39 @@ async function dispatchJsonRpcMethod(
     ) {
       return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
     }
-    const items = await plugin.registerTools(execCtx);
-    const tool = items.find((item) => item.name === params['name']);
-    if (tool === undefined) {
-      return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
+    try {
+      const items = await plugin.registerTools(execCtx);
+      const tool = items.find((item) => item.name === params['name']);
+      if (tool === undefined) {
+        return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
+      }
+      const result = await executeToolSafely(tool, params['arguments'] ?? {});
+      return { response: { jsonrpc: '2.0', id, result } };
+    } catch (err) {
+      return { response: jsonRpcErrorResponse(id, -32603, sanitizeErrorMessage(err)) };
     }
-    const result = await executeToolSafely(tool, params['arguments'] ?? {});
-    return { response: { jsonrpc: '2.0', id, result } };
   }
 
   if (method === 'prompts/list') {
-    const items = await plugin.registerPrompts(execCtx);
-    return {
-      response: {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          prompts: items.map(({ name, title, description, arguments: promptArgs }) => ({
-            name,
-            ...(title !== undefined ? { title } : {}),
-            ...(description !== undefined ? { description } : {}),
-            ...(promptArgs !== undefined ? { arguments: promptArgs } : {}),
-          })),
+    try {
+      const items = await plugin.registerPrompts(execCtx);
+      return {
+        response: {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            prompts: items.map(({ name, title, description, arguments: promptArgs }) => ({
+              name,
+              ...(title !== undefined ? { title } : {}),
+              ...(description !== undefined ? { description } : {}),
+              ...(promptArgs !== undefined ? { arguments: promptArgs } : {}),
+            })),
+          },
         },
-      },
-    };
+      };
+    } catch (err) {
+      return { response: jsonRpcErrorResponse(id, -32603, sanitizeErrorMessage(err)) };
+    }
   }
 
   if (method === 'prompts/get') {
@@ -593,13 +628,17 @@ async function dispatchJsonRpcMethod(
     ) {
       return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
     }
-    const items = await plugin.registerPrompts(execCtx);
-    const prompt = items.find((item) => item.name === params['name']);
-    if (prompt === undefined) {
-      return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
+    try {
+      const items = await plugin.registerPrompts(execCtx);
+      const prompt = items.find((item) => item.name === params['name']);
+      if (prompt === undefined) {
+        return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
+      }
+      const result = await prompt.get(params['arguments'] ?? {});
+      return { response: { jsonrpc: '2.0', id, result } };
+    } catch (err) {
+      return { response: jsonRpcErrorResponse(id, -32603, sanitizeErrorMessage(err)) };
     }
-    const result = await prompt.get(params['arguments'] ?? {});
-    return { response: { jsonrpc: '2.0', id, result } };
   }
 
   return { response: jsonRpcErrorResponse(id, -32601, 'Method not found') };
@@ -623,6 +662,7 @@ export function createStreamableHttpHandler(
   const sessionStore = options?.sessionStore ?? createMcpSessionStore();
   const resolveExecutionContext = options?.resolveExecutionContext ?? defaultExecutionContext;
   const maxBodyBytes = options?.maxBodyBytes ?? MCP_MAX_BODY_BYTES;
+  const sseKeepaliveMs = options?.sseKeepaliveMs ?? DEFAULT_SSE_KEEPALIVE_MS;
 
   return async (dispatchCtx) => {
     const { request, slug } = dispatchCtx;
@@ -658,7 +698,7 @@ export function createStreamableHttpHandler(
       if ('errorResponse' in sessionResult) {
         return sessionResult.errorResponse;
       }
-      return handleGetSseStream(request, sessionResult.session, options?.sseKeepaliveMs);
+      return handleGetSseStream(request, sessionResult.session, sseKeepaliveMs);
     }
 
     const contentType = request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
@@ -695,46 +735,46 @@ export function createStreamableHttpHandler(
       activeSession = sessionResult.session;
     }
 
-    const responses: JsonRpcResponseObject[] = [];
-    for (const item of items) {
-      if (!isPlainObject(item) || item['jsonrpc'] !== '2.0') {
-        responses.push(
-          jsonRpcErrorResponse(
+    const results = await Promise.all(
+      items.map(async (item): Promise<JsonRpcResponseObject | undefined> => {
+        if (!isPlainObject(item) || item['jsonrpc'] !== '2.0') {
+          return jsonRpcErrorResponse(
             isPlainObject(item) ? extractValidId(item) : null,
             -32600,
             'Invalid Request',
-          ),
-        );
-        continue;
-      }
-
-      if (typeof item['method'] === 'string' && item['method'].length > 0) {
-        if (!('id' in item)) {
-          continue;
+          );
         }
-        const id = extractValidId(item);
-        const dispatched = await dispatchJsonRpcMethod(
-          item['method'],
-          id,
-          item['params'],
-          dispatchCtx,
-          execCtx,
-          sessionStore,
-          options?.serverMetadata,
-        );
-        if (dispatched.createdSession !== undefined) {
-          activeSession = dispatched.createdSession;
+
+        if (typeof item['method'] === 'string' && item['method'].length > 0) {
+          if (!('id' in item)) {
+            return undefined;
+          }
+          const id = extractValidId(item);
+          const dispatched = await dispatchJsonRpcMethod(
+            item['method'],
+            id,
+            item['params'],
+            dispatchCtx,
+            execCtx,
+            sessionStore,
+            options?.serverMetadata,
+          );
+          if (dispatched.createdSession !== undefined) {
+            activeSession = dispatched.createdSession;
+          }
+          return dispatched.response;
         }
-        responses.push(dispatched.response);
-        continue;
-      }
 
-      if ('id' in item && ('result' in item || 'error' in item)) {
-        continue;
-      }
+        if ('id' in item && ('result' in item || 'error' in item)) {
+          return undefined;
+        }
 
-      responses.push(jsonRpcErrorResponse(extractValidId(item), -32600, 'Invalid Request'));
-    }
+        return jsonRpcErrorResponse(extractValidId(item), -32600, 'Invalid Request');
+      }),
+    );
+    const responses = results.filter(
+      (entry): entry is JsonRpcResponseObject => entry !== undefined,
+    );
 
     const sessionHeaders: Record<string, string> =
       activeSession !== undefined
