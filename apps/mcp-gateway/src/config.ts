@@ -78,6 +78,26 @@ export function parseAppBaseUrl(raw: string | undefined): string {
   return parsed.origin;
 }
 
+/** Validates `SQLITE_PATH` as a non-empty file path or `:memory:`. */
+export function parseSqlitePath(raw: string | undefined): string {
+  const sqlitePath = raw?.trim() ?? '';
+  if (sqlitePath.length === 0) {
+    throw new RangeError('SQLITE_PATH is required and must be a file path or :memory:');
+  }
+  return sqlitePath;
+}
+
+/** Validates `USER_INACTIVITY_TTL_DAYS` as a positive safe integer (defaults to `60`). */
+export function parseUserInactivityTtlDays(raw: string | undefined): number {
+  return parseIntegerRange(
+    raw,
+    DEFAULT_USER_INACTIVITY_TTL_DAYS,
+    1,
+    Number.MAX_SAFE_INTEGER,
+    'USER_INACTIVITY_TTL_DAYS',
+  );
+}
+
 /**
  * Validates environment settings for `@mcphub/gateway`, enforcing `APP_BASE_URL`
  * as an authoritative HTTPS origin and validating `ENCRYPTION_MASTER_KEY` without echoing secrets.
@@ -90,11 +110,7 @@ export function parseGatewayConfig(env: GatewayEnvInput): GatewayConfig {
 
   const port = parseIntegerRange(env.PORT, DEFAULT_PORT, 0, 65535, 'PORT');
   const appBaseUrl = parseAppBaseUrl(env.APP_BASE_URL);
-
-  const sqlitePath = env.SQLITE_PATH?.trim() ?? '';
-  if (sqlitePath.length === 0) {
-    throw new RangeError('SQLITE_PATH is required and must be a file path or :memory:');
-  }
+  const sqlitePath = parseSqlitePath(env.SQLITE_PATH);
 
   const encryptionMasterKey = env.ENCRYPTION_MASTER_KEY;
   if (encryptionMasterKey === undefined || encryptionMasterKey.length === 0) {
@@ -102,13 +118,7 @@ export function parseGatewayConfig(env: GatewayEnvInput): GatewayConfig {
   }
   parseMasterKey(encryptionMasterKey);
 
-  const userInactivityTtlDays = parseIntegerRange(
-    env.USER_INACTIVITY_TTL_DAYS,
-    DEFAULT_USER_INACTIVITY_TTL_DAYS,
-    1,
-    Number.MAX_SAFE_INTEGER,
-    'USER_INACTIVITY_TTL_DAYS',
-  );
+  const userInactivityTtlDays = parseUserInactivityTtlDays(env.USER_INACTIVITY_TTL_DAYS);
 
   return {
     host,
