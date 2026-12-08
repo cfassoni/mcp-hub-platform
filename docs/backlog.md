@@ -297,7 +297,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | **TSK-06.0** (#60) | Gateway Runtime & Containerfile Plugin Wiring | Standard | done | TSK-04.5, TSK-05.3 | Wire `@mcphub/plugin-fiainvest`, `streamableHttp: true`, and plugin auth resolution into `createApp` / `createNodeGatewayServer` and `Containerfile` runtime stage. |
 | **TSK-06.1** | 60-Day Inactivity Purge Worker | Standard | done | TSK-01.4 | Scheduled job (Podman/VPS timer or cron; Cloudflare Cron Trigger deferred with D1) cascading deletion for `last_activity_at < NOW() - 60 days`. |
 | **TSK-06.2** (#2) | GitHub Actions CI Pipeline | Standard | done | TSK-01.1 | Automated workflow running `npm run gate` and security/SCA checks on PRs. |
-| **TSK-06.3** | End-to-End Multi-Client Homologation | Complex | todo | TSK-04.5, TSK-05.3 | Verified live connections from Claude Desktop, Claude Web, ChatGPT, and Cursor. |
+| **TSK-06.3** | End-to-End Multi-Client Homologation | Complex | done | TSK-04.5, TSK-05.3 | Standalone spec `docs/architecture/multi-client-homologation.md`, prior live OAuth verification for Claude/ChatGPT/Gemini (Web & Desktop; Cursor and other harnesses excluded per PO decision), and unified Triad E2E acceptance suite `apps/mcp-gateway/test/multi-client-homologation-e2e.test.ts` with 100% V8 statement coverage. |
 | **TSK-06.4** (#9) | Support SEP-2640 MCP Skills Extension | Complex | todo | TSK-03.2, TSK-04.5 | Late Phase 4 / Post-MVP: standalone spec and SEP-2640 Skills Extension support across gateway and plugins for compliant harnesses. |
 
 ### Micro-Spec: `TSK-06.0` (#60) — Gateway Runtime & Containerfile Plugin Wiring
