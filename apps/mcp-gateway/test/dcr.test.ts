@@ -81,11 +81,17 @@ describe('DCR RFC 7591 validation', () => {
         'http://[::1]:9000/cb',
       ],
       clientName: 'VS Code MCP Client',
-      grantTypes: ['authorization_code'],
+      grantTypes: ['authorization_code', 'refresh_token'],
       responseTypes: ['code'],
       tokenEndpointAuthMethod: 'none',
       scope: 'portfolio:read orders:simulate',
     });
+
+    const reorderedGrantTypes = validateDcrRegistrationRequest({
+      redirect_uris: ['https://vscode.dev/redirect'],
+      grant_types: ['refresh_token', 'authorization_code', 'refresh_token'],
+    });
+    expect(reorderedGrantTypes.grantTypes).toEqual(['authorization_code', 'refresh_token']);
   });
 
   it('rejects non-object payloads with invalid_client_metadata', () => {
@@ -341,7 +347,7 @@ describe('POST /oauth/register endpoint', () => {
       'https://gemini.google.com/oauth/cb',
       'http://127.0.0.1:5173/cb',
     ]);
-    expect(body.grant_types).toEqual(['authorization_code']);
+    expect(body.grant_types).toEqual(['authorization_code', 'refresh_token']);
     expect(body.response_types).toEqual(['code']);
     expect(body.token_endpoint_auth_method).toBe('none');
     expect(body.client_name).toBe('Gemini Web');

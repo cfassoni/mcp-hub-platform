@@ -33,7 +33,8 @@ export class DcrValidationError extends Error {
 export interface ValidatedDcrRegistration {
   readonly redirectUris: readonly string[];
   readonly clientName?: string;
-  readonly grantTypes: readonly ['authorization_code'];
+  readonly grantTypes:
+    readonly ['authorization_code'] | readonly ['authorization_code', 'refresh_token'];
   readonly responseTypes: readonly ['code'];
   readonly tokenEndpointAuthMethod: 'none';
   readonly scope?: string;
@@ -90,7 +91,9 @@ function validateRedirectUri(rawUri: unknown): string {
   );
 }
 
-function validateGrantTypes(value: unknown): readonly ['authorization_code'] {
+function validateGrantTypes(
+  value: unknown,
+): readonly ['authorization_code'] | readonly ['authorization_code', 'refresh_token'] {
   if (!Array.isArray(value) || value.length === 0) {
     throw new DcrValidationError(
       'invalid_client_metadata',
@@ -99,6 +102,7 @@ function validateGrantTypes(value: unknown): readonly ['authorization_code'] {
   }
 
   let hasAuthorizationCode = false;
+  let hasRefreshToken = false;
   for (const entry of value) {
     if (typeof entry !== 'string' || !ALLOWED_GRANT_TYPES.has(entry)) {
       throw new DcrValidationError(
@@ -108,6 +112,8 @@ function validateGrantTypes(value: unknown): readonly ['authorization_code'] {
     }
     if (entry === 'authorization_code') {
       hasAuthorizationCode = true;
+    } else {
+      hasRefreshToken = true;
     }
   }
 
@@ -118,7 +124,7 @@ function validateGrantTypes(value: unknown): readonly ['authorization_code'] {
     );
   }
 
-  return ['authorization_code'];
+  return hasRefreshToken ? ['authorization_code', 'refresh_token'] : ['authorization_code'];
 }
 
 function validateResponseTypes(value: unknown): readonly ['code'] {

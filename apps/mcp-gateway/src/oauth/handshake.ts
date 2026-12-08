@@ -20,6 +20,10 @@ export const AUTHORIZE_MAX_STATE_LENGTH = 4096;
 export const AUTHORIZE_MAX_SCOPE_LENGTH = 1024;
 export const TOKEN_MAX_PAYLOAD_BYTES = 8 * 1024;
 export const ACCESS_TOKEN_TTL_SECONDS = 3600;
+export const DEFAULT_REFRESH_TOKEN_TTL_SECONDS = 30 * 86_400;
+export const MIN_REFRESH_TOKEN_TTL_SECONDS = 3600;
+export const MAX_REFRESH_TOKEN_TTL_SECONDS = 60 * 86_400;
+export const MAX_REFRESH_TOKEN_LENGTH = 512;
 
 const MAX_URL_LENGTH = 2048;
 const MAX_AUTH_CODE_LENGTH = 512;
@@ -66,6 +70,7 @@ export type OAuthTokenErrorCode =
   | 'invalid_request'
   | 'invalid_client'
   | 'invalid_grant'
+  | 'invalid_scope'
   | 'unsupported_grant_type'
   | 'invalid_target'
   | 'server_error'
@@ -118,6 +123,9 @@ export interface OAuthHandshakeRoutesOptions {
   readonly now?: (() => number) | undefined;
   readonly accessTokenTtlSeconds?: number | undefined;
   readonly generateAccessToken?: (() => string) | undefined;
+  readonly refreshTokenTtlSeconds?: number | undefined;
+  readonly generateRefreshToken?: (() => string) | undefined;
+  readonly generateFamilyId?: (() => string) | undefined;
 }
 
 type ResourceResolutionResult =
@@ -332,6 +340,23 @@ function isValidTokenRedirectUriSyntax(value: string): boolean {
     !CONTROL_CHAR_RE.test(value) &&
     !value.includes('#')
   );
+}
+
+function isValidScopeSyntax(rawScope: string, scopesSupportedSet?: ReadonlySet<string>): boolean {
+  if (rawScope.length === 0 || rawScope.length > AUTHORIZE_MAX_SCOPE_LENGTH) {
+    return false;
+  }
+
+  for (const token of rawScope.split(' ')) {
+    if (
+      !RFC6749_SCOPE_TOKEN_RE.test(token) ||
+      (scopesSupportedSet !== undefined && !scopesSupportedSet.has(token))
+    ) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 async function cancelRequestBody(request: Request): Promise<void> {
@@ -575,6 +600,20 @@ export function registerOAuthHandshakeRoutes(
   const accessTokenTtlSeconds = options.accessTokenTtlSeconds ?? ACCESS_TOKEN_TTL_SECONDS;
   const generateAccessToken =
     options.generateAccessToken ?? (() => generateOpaqueToken(DEFAULT_OPAQUE_TOKEN_BYTES));
+  const refreshTokenTtlSeconds =
+    options.refreshTokenTtlSeconds ?? DEFAULT_REFRESH_TOKEN_TTL_SECONDS;
+  if (
+    !Number.isSafeInteger(refreshTokenTtlSeconds) ||
+    refreshTokenTtlSeconds < MIN_REFRESH_TOKEN_TTL_SECONDS ||
+    refreshTokenTtlSeconds > MAX_REFRESH_TOKEN_TTL_SECONDS
+  ) {
+    throw new RangeError(
+      `Refresh token ttlSeconds must be an integer between ${MIN_REFRESH_TOKEN_TTL_SECONDS} and ${MAX_REFRESH_TOKEN_TTL_SECONDS}`,
+    );
+  }
+  const generateRefreshToken =
+    options.generateRefreshToken ?? (() => generateOpaqueToken(DEFAULT_OPAQUE_TOKEN_BYTES));
+  const generateFamilyId = options.generateFamilyId ?? (() => crypto.randomUUID());
   const scopesSupportedSet =
     options.scopesSupported !== undefined && options.scopesSupported.length > 0
       ? new Set(options.scopesSupported)
@@ -751,27 +790,13 @@ export function registerOAuthHandshakeRoutes(
     const rawScope = searchParams.get('scope');
     let scope = '';
     if (rawScope !== null) {
-      if (rawScope.length === 0 || rawScope.length > AUTHORIZE_MAX_SCOPE_LENGTH) {
+      if (!isValidScopeSyntax(rawScope, scopesSupportedSet)) {
         return buildAuthorizeErrorRedirect(
           resolvedClient.redirectUri,
           'invalid_scope',
-          'Invalid scope parameter',
+          'Invalid or unsupported scope',
           validatedState,
         );
-      }
-
-      for (const token of rawScope.split(' ')) {
-        if (
-          !RFC6749_SCOPE_TOKEN_RE.test(token) ||
-          (scopesSupportedSet !== undefined && !scopesSupportedSet.has(token))
-        ) {
-          return buildAuthorizeErrorRedirect(
-            resolvedClient.redirectUri,
-            'invalid_scope',
-            'Invalid or unsupported scope',
-            validatedState,
-          );
-        }
       }
       scope = rawScope;
     }
@@ -838,12 +863,132 @@ export function registerOAuthHandshakeRoutes(
     if (grantType === null) {
       return tokenError(c, 400, 'invalid_request', 'grant_type is required');
     }
+
+    if (grantType === 'refresh_token') {
+      const rawRefreshToken = params.get('refresh_token');
+      if (
+        rawRefreshToken === null ||
+        rawRefreshToken.length === 0 ||
+        rawRefreshToken.length > MAX_REFRESH_TOKEN_LENGTH ||
+        /\s/.test(rawRefreshToken) ||
+        CONTROL_CHAR_RE.test(rawRefreshToken)
+      ) {
+        return tokenError(c, 400, 'invalid_request', 'Valid refresh_token is required');
+      }
+
+      const rawScope = params.get('scope');
+      if (rawScope !== null && !isValidScopeSyntax(rawScope, scopesSupportedSet)) {
+        return tokenError(c, 400, 'invalid_scope', 'Invalid or unsupported scope');
+      }
+
+      const resourceParam = params.get('resource');
+      let expectedPluginSlug: string | undefined;
+      if (resourceParam !== null) {
+        const resourceResult = tryResolveResourcePluginSlug(
+          resourceParam,
+          normalizedBaseUrl,
+          defaultPluginSlug,
+        );
+        if (!resourceResult.ok) {
+          return tokenError(c, 400, 'invalid_target', resourceResult.message);
+        }
+        expectedPluginSlug = resourceResult.target.pluginSlug;
+      }
+
+      try {
+        const nowMs = now();
+        const nowIso = new Date(nowMs).toISOString();
+        const tokenHash = await hashOpaqueToken(rawRefreshToken);
+
+        const nextAccessToken = generateAccessToken();
+        const nextAccessTokenHash = await hashOpaqueToken(nextAccessToken);
+        const nextAccessTokenExpiresAt = new Date(
+          nowMs + accessTokenTtlSeconds * 1000,
+        ).toISOString();
+
+        const nextRefreshToken = generateRefreshToken();
+        const nextRefreshTokenHash = await hashOpaqueToken(nextRefreshToken);
+        const nextRefreshTokenExpiresAt = new Date(
+          nowMs + refreshTokenTtlSeconds * 1000,
+        ).toISOString();
+
+        const rotation = await storage.rotateRefreshToken({
+          tokenHash,
+          clientId: clientResolution.clientId,
+          nowIso,
+          ...(expectedPluginSlug !== undefined ? { expectedPluginSlug } : {}),
+          ...(rawScope !== null ? { requestedScope: rawScope } : {}),
+          nextAccessTokenHash,
+          nextAccessTokenExpiresAt,
+          nextRefreshTokenHash,
+          nextRefreshTokenExpiresAt,
+        });
+
+        switch (rotation.status) {
+          case 'invalid':
+            return tokenError(
+              c,
+              400,
+              'invalid_grant',
+              'Refresh token is invalid, expired, or revoked',
+            );
+          case 'reused':
+            console.warn(
+              JSON.stringify({
+                ts: nowIso,
+                level: 'warn',
+                event: 'oauth_refresh_token_reuse_detected',
+                client_id: rotation.clientId,
+                plugin_slug: rotation.pluginSlug,
+              }),
+            );
+            return tokenError(
+              c,
+              400,
+              'invalid_grant',
+              'Refresh token is invalid, expired, or revoked',
+            );
+          case 'invalid_target':
+            return tokenError(
+              c,
+              400,
+              'invalid_target',
+              'Requested resource does not match authorized target',
+            );
+          case 'invalid_scope':
+            return tokenError(
+              c,
+              400,
+              'invalid_scope',
+              'Requested scope exceeds originally granted scope',
+            );
+          case 'rotated':
+            await storage.touchUserActivity(rotation.accessToken.userId, nowIso);
+            return tokenJson(
+              c,
+              {
+                access_token: nextAccessToken,
+                token_type: 'Bearer',
+                expires_in: accessTokenTtlSeconds,
+                refresh_token: nextRefreshToken,
+                ...(rotation.accessToken.scope.length > 0
+                  ? { scope: rotation.accessToken.scope }
+                  : {}),
+              },
+              200,
+            );
+        }
+      } catch {
+        return tokenError(c, 500, 'server_error', 'Token exchange failed');
+      }
+    }
+
     if (grantType !== 'authorization_code') {
       return tokenError(
         c,
         400,
         'unsupported_grant_type',
-        'Only grant_type=authorization_code is supported',
+        'Only grant_type=authorization_code and grant_type=refresh_token are supported',
       );
     }
 
@@ -915,16 +1060,24 @@ export function registerOAuthHandshakeRoutes(
       }
 
       const rawAccessToken = generateAccessToken();
-      const tokenHash = await hashOpaqueToken(rawAccessToken);
-      const expiresAt = new Date(nowMs + accessTokenTtlSeconds * 1000).toISOString();
+      const accessTokenHash = await hashOpaqueToken(rawAccessToken);
+      const accessTokenExpiresAt = new Date(nowMs + accessTokenTtlSeconds * 1000).toISOString();
 
-      await storage.issueAccessToken({
-        tokenHash,
+      const rawRefreshToken = generateRefreshToken();
+      const refreshTokenHash = await hashOpaqueToken(rawRefreshToken);
+      const refreshTokenExpiresAt = new Date(nowMs + refreshTokenTtlSeconds * 1000).toISOString();
+      const familyId = generateFamilyId();
+
+      await storage.issueTokenGrant({
+        accessTokenHash,
+        accessTokenExpiresAt,
+        refreshTokenHash,
+        refreshTokenExpiresAt,
+        familyId,
         userId: consumed.userId,
         clientId: consumed.clientId,
         pluginSlug: consumed.pluginSlug,
         scope: consumed.scope,
-        expiresAt,
         createdAt: nowIso,
       });
 
@@ -936,6 +1089,7 @@ export function registerOAuthHandshakeRoutes(
           access_token: rawAccessToken,
           token_type: 'Bearer',
           expires_in: accessTokenTtlSeconds,
+          refresh_token: rawRefreshToken,
           ...(consumed.scope.length > 0 ? { scope: consumed.scope } : {}),
         },
         200,

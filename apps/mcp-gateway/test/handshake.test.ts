@@ -10,6 +10,10 @@ import {
   AUTH_CODE_TTL_SECONDS as INDEX_AUTH_CODE_TTL_SECONDS,
   AUTHORIZE_MAX_SCOPE_LENGTH as INDEX_AUTHORIZE_MAX_SCOPE_LENGTH,
   AUTHORIZE_MAX_STATE_LENGTH as INDEX_AUTHORIZE_MAX_STATE_LENGTH,
+  DEFAULT_REFRESH_TOKEN_TTL_SECONDS as INDEX_DEFAULT_REFRESH_TOKEN_TTL_SECONDS,
+  MAX_REFRESH_TOKEN_LENGTH as INDEX_MAX_REFRESH_TOKEN_LENGTH,
+  MAX_REFRESH_TOKEN_TTL_SECONDS as INDEX_MAX_REFRESH_TOKEN_TTL_SECONDS,
+  MIN_REFRESH_TOKEN_TTL_SECONDS as INDEX_MIN_REFRESH_TOKEN_TTL_SECONDS,
   OAuthResourceError as IndexOAuthResourceError,
   TOKEN_MAX_PAYLOAD_BYTES as INDEX_TOKEN_MAX_PAYLOAD_BYTES,
   buildAuthorizeErrorRedirect as indexBuildAuthorizeErrorRedirect,
@@ -32,6 +36,10 @@ import {
   AUTH_CODE_TTL_SECONDS,
   AUTHORIZE_MAX_SCOPE_LENGTH,
   AUTHORIZE_MAX_STATE_LENGTH,
+  DEFAULT_REFRESH_TOKEN_TTL_SECONDS,
+  MAX_REFRESH_TOKEN_LENGTH,
+  MAX_REFRESH_TOKEN_TTL_SECONDS,
+  MIN_REFRESH_TOKEN_TTL_SECONDS,
   OAuthResourceError,
   TOKEN_MAX_PAYLOAD_BYTES,
   buildAuthorizeErrorRedirect,
@@ -55,7 +63,9 @@ const TEST_VERIFIER = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
 const TEST_CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
 
 interface RawSqliteStatement {
-  all(): readonly Record<string, string | number | null>[];
+  all(
+    ...params: readonly (string | number | null)[]
+  ): readonly Record<string, string | number | null>[];
 }
 
 interface RawSqliteDb {
@@ -65,9 +75,10 @@ interface RawSqliteDb {
 function querySqliteRows(
   storage: SqliteStorageDriver,
   sql: string,
+  ...params: readonly (string | number | null)[]
 ): readonly Record<string, string | number | null>[] {
   const internal = storage as unknown as { readonly db: RawSqliteDb };
-  return internal.db.prepare(sql).all();
+  return internal.db.prepare(sql).all(...params);
 }
 
 const activeHandles: NodeGatewayServerHandle[] = [];
@@ -118,6 +129,23 @@ function expectTokenNoCacheHeaders(res: Response): void {
   expect(res.headers.get('pragma')).toBe('no-cache');
 }
 
+async function expectTokenError(
+  res: Response,
+  status: number,
+  errorCode: OAuthTokenErrorCode,
+  forbiddenLeakSubstrings: readonly string[] = [],
+): Promise<void> {
+  expect(res.status).toBe(status);
+  expectTokenNoCacheHeaders(res);
+  const rawText = await res.text();
+  const parsed = JSON.parse(rawText) as { error: string; error_description: string };
+  expect(parsed.error).toBe(errorCode);
+  expect(parsed.error_description.length).toBeGreaterThan(0);
+  for (const secret of forbiddenLeakSubstrings) {
+    expect(rawText).not.toContain(secret);
+  }
+}
+
 function makeAuthorizeUrl(params: Record<string, string>): string {
   const url = new URL('/oauth/authorize', APP_BASE_URL);
   for (const [key, value] of Object.entries(params)) {
@@ -143,12 +171,20 @@ describe('OAuth 2.1 Handshake (PKCE S256, RFC 8707 resource, /oauth/authorize & 
     expect(AUTHORIZE_MAX_SCOPE_LENGTH).toBe(1024);
     expect(TOKEN_MAX_PAYLOAD_BYTES).toBe(8 * 1024);
     expect(ACCESS_TOKEN_TTL_SECONDS).toBe(3600);
+    expect(DEFAULT_REFRESH_TOKEN_TTL_SECONDS).toBe(30 * 86_400);
+    expect(MIN_REFRESH_TOKEN_TTL_SECONDS).toBe(3600);
+    expect(MAX_REFRESH_TOKEN_TTL_SECONDS).toBe(60 * 86_400);
+    expect(MAX_REFRESH_TOKEN_LENGTH).toBe(512);
 
     expect(INDEX_AUTH_CODE_TTL_SECONDS).toBe(AUTH_CODE_TTL_SECONDS);
     expect(INDEX_AUTHORIZE_MAX_STATE_LENGTH).toBe(AUTHORIZE_MAX_STATE_LENGTH);
     expect(INDEX_AUTHORIZE_MAX_SCOPE_LENGTH).toBe(AUTHORIZE_MAX_SCOPE_LENGTH);
     expect(INDEX_TOKEN_MAX_PAYLOAD_BYTES).toBe(TOKEN_MAX_PAYLOAD_BYTES);
     expect(INDEX_ACCESS_TOKEN_TTL_SECONDS).toBe(ACCESS_TOKEN_TTL_SECONDS);
+    expect(INDEX_DEFAULT_REFRESH_TOKEN_TTL_SECONDS).toBe(DEFAULT_REFRESH_TOKEN_TTL_SECONDS);
+    expect(INDEX_MIN_REFRESH_TOKEN_TTL_SECONDS).toBe(MIN_REFRESH_TOKEN_TTL_SECONDS);
+    expect(INDEX_MAX_REFRESH_TOKEN_TTL_SECONDS).toBe(MAX_REFRESH_TOKEN_TTL_SECONDS);
+    expect(INDEX_MAX_REFRESH_TOKEN_LENGTH).toBe(MAX_REFRESH_TOKEN_LENGTH);
 
     expect(IndexOAuthResourceError).toBe(OAuthResourceError);
     expect(indexResolveResourcePluginSlug).toBe(resolveResourcePluginSlug);
@@ -779,6 +815,7 @@ describe('OAuth 2.1 Handshake (PKCE S256, RFC 8707 resource, /oauth/authorize & 
     expectTokenNoCacheHeaders(staticTokenRes);
     const staticTokenJson = (await staticTokenRes.json()) as {
       access_token: string;
+      refresh_token: string;
       token_type: string;
       expires_in: number;
       scope?: string;
@@ -787,14 +824,20 @@ describe('OAuth 2.1 Handshake (PKCE S256, RFC 8707 resource, /oauth/authorize & 
     expect(staticTokenJson.expires_in).toBe(3600);
     expect(staticTokenJson.scope).toBe('portfolio:read');
     expect(staticTokenJson.access_token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(staticTokenJson.refresh_token).toMatch(/^[A-Za-z0-9_-]{43}$/);
 
-    // Verify SQLite stores ONLY hashes (never plaintext codes or access tokens)
+    // Verify SQLite stores ONLY hashes (never plaintext codes, access tokens, or refresh tokens)
     const authCodeRows = querySqliteRows(storage, 'SELECT * FROM oauth_auth_codes');
     const tokenRows = querySqliteRows(storage, 'SELECT * FROM oauth_tokens');
+    const refreshTokenRows = querySqliteRows(storage, 'SELECT * FROM oauth_refresh_tokens');
     expect(JSON.stringify(authCodeRows)).not.toContain(staticCode);
     expect(JSON.stringify(tokenRows)).not.toContain(staticTokenJson.access_token);
+    expect(JSON.stringify(refreshTokenRows)).not.toContain(staticTokenJson.refresh_token);
     expect(authCodeRows[0]?.code_hash).toBe(await hashOpaqueToken(staticCode));
     expect(tokenRows[0]?.token_hash).toBe(await hashOpaqueToken(staticTokenJson.access_token));
+    expect(refreshTokenRows[0]?.token_hash).toBe(
+      await hashOpaqueToken(staticTokenJson.refresh_token),
+    );
 
     // 2. CIMD (Claude Web)
     const cimdAuthRes = await app.request(
@@ -826,6 +869,20 @@ describe('OAuth 2.1 Handshake (PKCE S256, RFC 8707 resource, /oauth/authorize & 
     });
     expect(cimdTokenRes.status).toBe(200);
     expectTokenNoCacheHeaders(cimdTokenRes);
+    const cimdTokenJson = (await cimdTokenRes.json()) as {
+      access_token: string;
+      refresh_token: string;
+      token_type: string;
+      expires_in: number;
+    };
+    expect(cimdTokenJson.refresh_token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const cimdRefreshRows = querySqliteRows(
+      storage,
+      'SELECT token_hash FROM oauth_refresh_tokens WHERE client_id = ?',
+      CLAUDE_CLIENT_ID,
+    );
+    expect(cimdRefreshRows).toHaveLength(1);
+    expect(cimdRefreshRows[0]?.token_hash).toBe(await hashOpaqueToken(cimdTokenJson.refresh_token));
 
     // 3. DCR (POST /oauth/register -> GET /oauth/authorize -> POST /oauth/token with defaultPluginSlug and omitted scope)
     const dcrRegRes = await app.request('/oauth/register', {
@@ -868,7 +925,17 @@ describe('OAuth 2.1 Handshake (PKCE S256, RFC 8707 resource, /oauth/authorize & 
     const dcrTokenJson = (await dcrTokenRes.json()) as Record<string, unknown>;
     expect(dcrTokenJson.token_type).toBe('Bearer');
     expect(dcrTokenJson.expires_in).toBe(3600);
+    expect(dcrTokenJson.refresh_token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect('scope' in dcrTokenJson).toBe(false);
+    const dcrRefreshRows = querySqliteRows(
+      storage,
+      'SELECT token_hash FROM oauth_refresh_tokens WHERE client_id = ?',
+      dcrRegBody.client_id,
+    );
+    expect(dcrRefreshRows).toHaveLength(1);
+    expect(dcrRefreshRows[0]?.token_hash).toBe(
+      await hashOpaqueToken(dcrTokenJson.refresh_token as string),
+    );
 
     // 4. GET /oauth/authorize without state parameter
     const noStateAuthRes = await app.request(
@@ -893,23 +960,6 @@ describe('OAuth 2.1 Handshake (PKCE S256, RFC 8707 resource, /oauth/authorize & 
       storage,
       authorizeHandler: makeAutoApproveHandler(),
     });
-
-    const expectTokenError = async (
-      res: Response,
-      status: number,
-      errorCode: OAuthTokenErrorCode,
-      forbiddenLeakSubstrings: readonly string[] = [],
-    ): Promise<void> => {
-      expect(res.status).toBe(status);
-      expectTokenNoCacheHeaders(res);
-      const rawText = await res.text();
-      const parsed = JSON.parse(rawText) as { error: string; error_description: string };
-      expect(parsed.error).toBe(errorCode);
-      expect(parsed.error_description.length).toBeGreaterThan(0);
-      for (const secret of forbiddenLeakSubstrings) {
-        expect(rawText).not.toContain(secret);
-      }
-    };
 
     // Non-form Content-Type (including truly absent Content-Type)
     await expectTokenError(
@@ -1187,7 +1237,7 @@ describe('OAuth 2.1 Handshake (PKCE S256, RFC 8707 resource, /oauth/authorize & 
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
-          grant_type: 'refresh_token',
+          grant_type: 'client_credentials',
           client_id: 'chatgpt',
           redirect_uri: CHATGPT_REDIRECT,
           code: 'abc',
@@ -1499,6 +1549,347 @@ describe('OAuth 2.1 Handshake (PKCE S256, RFC 8707 resource, /oauth/authorize & 
     expect(activeToken?.userId).toBe('user_live_http');
     expect(activeToken?.clientId).toBe(clientId);
     expect(activeToken?.pluginSlug).toBe('fiainvest');
+  });
+
+  it('validates refreshTokenTtlSeconds RangeError bounds at route registration', async () => {
+    const storage = await createTestStorageWithUser();
+    const cimdValidator = createCimdValidator({ fetchFn: vi.fn<CimdFetchFn>() });
+
+    for (const invalidTtl of [
+      MIN_REFRESH_TOKEN_TTL_SECONDS - 1,
+      MAX_REFRESH_TOKEN_TTL_SECONDS + 1,
+      3600.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+    ]) {
+      const app = new Hono();
+      expect(() =>
+        registerOAuthHandshakeRoutes(app, {
+          appBaseUrl: APP_BASE_URL,
+          storage,
+          cimdValidator,
+          refreshTokenTtlSeconds: invalidTtl,
+        }),
+      ).toThrow(RangeError);
+    }
+  });
+
+  it('supports grant_type=refresh_token rotation chain, scope narrowing, resource validation, touchUserActivity, and reuse detection', async () => {
+    const storage = await createTestStorageWithUser();
+    let nowMs = Date.parse('2026-12-01T12:00:00.000Z');
+    const cimdFetch: CimdFetchFn = async () =>
+      new Response(
+        JSON.stringify({
+          client_id: CLAUDE_CLIENT_ID,
+          client_name: 'Claude Web',
+          redirect_uris: [CLAUDE_REDIRECT],
+          grant_types: ['authorization_code', 'refresh_token'],
+          response_types: ['code'],
+          token_endpoint_auth_method: 'none',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+
+    const app = createApp({
+      appBaseUrl: APP_BASE_URL,
+      storage,
+      cimdValidator: createCimdValidator({ fetchFn: cimdFetch }),
+      scopesSupported: ['portfolio:read', 'orders:simulate'],
+      defaultPluginSlug: 'fiainvest',
+      authorizeHandler: makeAutoApproveHandler('user_1'),
+      handshakeOptions: {
+        now: () => nowMs,
+        refreshTokenTtlSeconds: 7200,
+      },
+    });
+
+    // Authorize and obtain initial access + refresh token pair for chatgpt
+    const authRes = await app.request(
+      makeAuthorizeUrl({
+        client_id: 'chatgpt',
+        redirect_uri: CHATGPT_REDIRECT,
+        response_type: 'code',
+        code_challenge: TEST_CHALLENGE,
+        code_challenge_method: 'S256',
+        resource: PLUGIN_RESOURCE,
+        scope: 'portfolio:read orders:simulate',
+        state: 'rt_state_1',
+      }),
+    );
+    const code = new URL(authRes.headers.get('location')!).searchParams.get('code')!;
+    const initTokenRes = await app.request('/oauth/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: 'chatgpt',
+        redirect_uri: CHATGPT_REDIRECT,
+        code,
+        code_verifier: TEST_VERIFIER,
+      }).toString(),
+    });
+    expect(initTokenRes.status).toBe(200);
+    const initJson = (await initTokenRes.json()) as {
+      access_token: string;
+      refresh_token: string;
+      scope: string;
+    };
+
+    // Syntactic / client_secret / invalid_request checks
+    await expectTokenError(
+      await app.request('/oauth/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          client_id: 'chatgpt',
+          client_secret: 'not-allowed',
+          refresh_token: initJson.refresh_token,
+        }).toString(),
+      }),
+      400,
+      'invalid_client',
+      [initJson.refresh_token, 'not-allowed'],
+    );
+
+    for (const badRefreshToken of [
+      undefined,
+      '',
+      'a'.repeat(MAX_REFRESH_TOKEN_LENGTH + 1),
+      'bad token with space',
+      'bad\ntoken',
+    ]) {
+      const form = new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_id: 'chatgpt',
+      });
+      if (badRefreshToken !== undefined) {
+        form.set('refresh_token', badRefreshToken);
+      }
+      await expectTokenError(
+        await app.request('/oauth/token', {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: form.toString(),
+        }),
+        400,
+        'invalid_request',
+      );
+    }
+
+    // Pre-DB scope syntax / unsupported scope does not consume initJson.refresh_token
+    await expectTokenError(
+      await app.request('/oauth/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          client_id: 'chatgpt',
+          refresh_token: initJson.refresh_token,
+          scope: 'unknown:scope',
+        }).toString(),
+      }),
+      400,
+      'invalid_scope',
+      [initJson.refresh_token],
+    );
+
+    // Pre-DB invalid resource and DB mismatched resource do not consume initJson.refresh_token
+    await expectTokenError(
+      await app.request('/oauth/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          client_id: 'chatgpt',
+          refresh_token: initJson.refresh_token,
+          resource: 'https://evil.example.com/fiainvest/mcp',
+        }).toString(),
+      }),
+      400,
+      'invalid_target',
+      [initJson.refresh_token],
+    );
+    await expectTokenError(
+      await app.request('/oauth/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          client_id: 'chatgpt',
+          refresh_token: initJson.refresh_token,
+          resource: 'https://hub.example.com/otherplugin/mcp',
+        }).toString(),
+      }),
+      400,
+      'invalid_target',
+      [initJson.refresh_token],
+    );
+
+    // Advance clock and rotate with HTTP Basic (empty secret) and scope downscoping
+    nowMs += 60_000;
+    const rot1Res = await app.request('/oauth/token', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        authorization: encodeBasicAuth('chatgpt', ''),
+      },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: initJson.refresh_token,
+        resource: PLUGIN_RESOURCE,
+        scope: 'portfolio:read',
+      }).toString(),
+    });
+    expect(rot1Res.status).toBe(200);
+    expectTokenNoCacheHeaders(rot1Res);
+    const rot1Json = (await rot1Res.json()) as {
+      access_token: string;
+      refresh_token: string;
+      token_type: string;
+      expires_in: number;
+      scope: string;
+    };
+    expect(rot1Json.token_type).toBe('Bearer');
+    expect(rot1Json.expires_in).toBe(3600);
+    expect(rot1Json.scope).toBe('portfolio:read');
+    expect(rot1Json.access_token).not.toBe(initJson.access_token);
+    expect(rot1Json.refresh_token).not.toBe(initJson.refresh_token);
+
+    // Old access token revoked; touchUserActivity updated last_active_at
+    const nowIso1 = new Date(nowMs).toISOString();
+    expect(
+      await storage.getActiveTokenByHash(await hashOpaqueToken(initJson.access_token), nowIso1),
+    ).toBeNull();
+    expect(
+      await storage.getActiveTokenByHash(await hashOpaqueToken(rot1Json.access_token), nowIso1),
+    ).not.toBeNull();
+    const userAfterRot1 = await storage.getUserById('user_1');
+    expect(userAfterRot1?.lastActivityAt).toBe(nowIso1);
+
+    // Re-escalation attempt with rot1Json.refresh_token fails with 400 invalid_scope without consuming
+    await expectTokenError(
+      await app.request('/oauth/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          client_id: 'chatgpt',
+          refresh_token: rot1Json.refresh_token,
+          scope: 'portfolio:read orders:simulate',
+        }).toString(),
+      }),
+      400,
+      'invalid_scope',
+      [rot1Json.refresh_token],
+    );
+
+    // 2nd rotation succeeds
+    nowMs += 60_000;
+    const rot2Res = await app.request('/oauth/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_id: 'chatgpt',
+        refresh_token: rot1Json.refresh_token,
+      }).toString(),
+    });
+    expect(rot2Res.status).toBe(200);
+    expectTokenNoCacheHeaders(rot2Res);
+    const rot2Json = (await rot2Res.json()) as {
+      access_token: string;
+      refresh_token: string;
+      scope: string;
+    };
+    expect(rot2Json.scope).toBe('portfolio:read');
+
+    // Reuse detection on initJson.refresh_token emits sanitized console.warn & generic 400 invalid_grant
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      nowMs += 30_000;
+      const reuseRes = await app.request('/oauth/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          client_id: 'chatgpt',
+          refresh_token: initJson.refresh_token,
+        }).toString(),
+      });
+      const reuseClone = reuseRes.clone();
+      await expectTokenError(reuseRes, 400, 'invalid_grant', [
+        initJson.refresh_token,
+        await hashOpaqueToken(initJson.refresh_token),
+        'user_1',
+        'user1@example.com',
+      ]);
+      const reuseErrBody = await reuseClone.json();
+      expect(reuseErrBody).toEqual({
+        error: 'invalid_grant',
+        error_description: 'Refresh token is invalid, expired, or revoked',
+      });
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const warnPayload = JSON.parse(warnSpy.mock.calls[0]?.[0] as string) as Record<
+        string,
+        unknown
+      >;
+      expect(warnPayload).toEqual({
+        ts: new Date(nowMs).toISOString(),
+        level: 'warn',
+        event: 'oauth_refresh_token_reuse_detected',
+        client_id: 'chatgpt',
+        plugin_slug: 'fiainvest',
+      });
+    } finally {
+      warnSpy.mockRestore();
+    }
+
+    // Active access token and latest refresh token rot2Json.refresh_token are now revoked
+    const nowIsoAfterReuse = new Date(nowMs).toISOString();
+    expect(
+      await storage.getActiveTokenByHash(
+        await hashOpaqueToken(rot2Json.access_token),
+        nowIsoAfterReuse,
+      ),
+    ).toBeNull();
+    const afterReuseAttempt = await app.request('/oauth/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_id: 'chatgpt',
+        refresh_token: rot2Json.refresh_token,
+      }).toString(),
+    });
+    expect(afterReuseAttempt.status).toBe(400);
+    await expect(afterReuseAttempt.json()).resolves.toEqual({
+      error: 'invalid_grant',
+      error_description: 'Refresh token is invalid, expired, or revoked',
+    });
+
+    // Unexpected storage exception during refresh_token rotation returns 500 server_error without leaking internals
+    const rotateSpy = vi
+      .spyOn(storage, 'rotateRefreshToken')
+      .mockRejectedValueOnce(new Error('SQLITE_BUSY: secret_internal_detail'));
+    try {
+      const serverErrRes = await app.request('/oauth/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          client_id: 'chatgpt',
+          refresh_token: rot2Json.refresh_token,
+        }).toString(),
+      });
+      await expectTokenError(serverErrRes, 500, 'server_error', [
+        'SQLITE_BUSY',
+        'secret_internal_detail',
+      ]);
+    } finally {
+      rotateSpy.mockRestore();
+    }
   });
 
   it('keeps oauth/handshake.ts, config.ts, and index.ts free of node:*, process.env, Buffer, and v8 ignore comments', () => {

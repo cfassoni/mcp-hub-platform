@@ -11,7 +11,7 @@ export interface AuthorizationServerMetadata {
   readonly token_endpoint: string;
   readonly registration_endpoint: string;
   readonly response_types_supported: readonly ['code'];
-  readonly grant_types_supported: readonly ['authorization_code'];
+  readonly grant_types_supported: readonly ['authorization_code', 'refresh_token'];
   readonly code_challenge_methods_supported: readonly ['S256'];
   readonly token_endpoint_auth_methods_supported: readonly ['none'];
   readonly client_id_metadata_document_supported: true;
@@ -55,7 +55,7 @@ export function buildAuthorizationServerMetadata(
     token_endpoint: resolvePublicUrl(origin, '/oauth/token'),
     registration_endpoint: resolvePublicUrl(origin, '/oauth/register'),
     response_types_supported: ['code'],
-    grant_types_supported: ['authorization_code'],
+    grant_types_supported: ['authorization_code', 'refresh_token'],
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
     client_id_metadata_document_supported: true,

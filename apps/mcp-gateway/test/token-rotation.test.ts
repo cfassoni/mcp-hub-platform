@@ -260,24 +260,27 @@ describe('TSK-02.8 OAuth 2.1 token auto-rotation and hygiene', () => {
     expect(await storage.getActiveTokenByHash(userBChatgpt.tokenHash, t4Iso)).not.toBeNull();
   });
 
-  it('preserves prior active token via atomic rollback when issueAccessToken fails during POST /oauth/token', async () => {
+  it('preserves prior active access and refresh tokens via atomic rollback when issueTokenGrant fails during POST /oauth/token', async () => {
     const storage = await createSeededStorage();
     const nowMs = Date.parse('2026-12-01T12:00:00.000Z');
     const nowIso = new Date(nowMs).toISOString();
 
-    // Seed an active token for (user_a, chatgpt)
-    const activeSeed = await storage.issueAccessToken({
-      tokenHash: await hashOpaqueToken('seed-active-token'),
+    // Seed an active token grant (access + refresh) for (user_a, chatgpt)
+    const activeGrant = await storage.issueTokenGrant({
+      accessTokenHash: await hashOpaqueToken('seed-active-token'),
+      accessTokenExpiresAt: new Date(nowMs + 3_600_000).toISOString(),
+      refreshTokenHash: await hashOpaqueToken('seed-active-refresh-token'),
+      refreshTokenExpiresAt: new Date(nowMs + 86_400_000).toISOString(),
+      familyId: 'fam-seed-rollback',
       userId: 'user_a',
       clientId: 'chatgpt',
       pluginSlug: 'fiainvest',
       scope: 'portfolio:read',
-      expiresAt: new Date(nowMs + 3_600_000).toISOString(),
       createdAt: nowIso,
     });
 
-    // Simulate a duplicate tokenHash / storage failure during issueAccessToken
-    vi.spyOn(storage, 'issueAccessToken').mockRejectedValueOnce(
+    // Simulate a duplicate tokenHash / storage failure during issueTokenGrant
+    vi.spyOn(storage, 'issueTokenGrant').mockRejectedValueOnce(
       new Error('SQLITE_CONSTRAINT_PRIMARYKEY: oauth_tokens.token_hash'),
     );
 
@@ -330,7 +333,80 @@ describe('TSK-02.8 OAuth 2.1 token auto-rotation and hygiene', () => {
     });
     expect(JSON.stringify(errBody)).not.toContain('SQLITE_CONSTRAINT');
 
-    // Prior active token remains active
-    expect(await storage.getActiveTokenByHash(activeSeed.tokenHash, nowIso)).toEqual(activeSeed);
+    // Prior active access and refresh tokens remain active
+    expect(await storage.getActiveTokenByHash(activeGrant.accessToken.tokenHash, nowIso)).toEqual(
+      activeGrant.accessToken,
+    );
+    const preservedRotation = await storage.rotateRefreshToken({
+      tokenHash: activeGrant.refreshToken.tokenHash,
+      clientId: 'chatgpt',
+      nowIso: new Date(nowMs + 1_000).toISOString(),
+      nextAccessTokenHash: await hashOpaqueToken('post-rollback-access'),
+      nextAccessTokenExpiresAt: new Date(nowMs + 3_601_000).toISOString(),
+      nextRefreshTokenHash: await hashOpaqueToken('post-rollback-refresh'),
+      nextRefreshTokenExpiresAt: new Date(nowMs + 86_401_000).toISOString(),
+    });
+    expect(preservedRotation.status).toBe('rotated');
+  });
+
+  it('revokes prior active refresh tokens on re-authorization (issueTokenGrant) and revokeClientTokens', async () => {
+    const storage = await createSeededStorage();
+    const nowMs = Date.parse('2026-12-01T12:00:00.000Z');
+    const t0 = new Date(nowMs).toISOString();
+    const t1 = new Date(nowMs + 5_000).toISOString();
+    const t2 = new Date(nowMs + 10_000).toISOString();
+
+    const grant1 = await storage.issueTokenGrant({
+      accessTokenHash: await hashOpaqueToken('reauth-at-1'),
+      accessTokenExpiresAt: new Date(nowMs + 3_600_000).toISOString(),
+      refreshTokenHash: await hashOpaqueToken('reauth-rt-1'),
+      refreshTokenExpiresAt: new Date(nowMs + 86_400_000).toISOString(),
+      familyId: 'fam-reauth-1',
+      userId: 'user_a',
+      clientId: 'chatgpt',
+      pluginSlug: 'fiainvest',
+      scope: 'portfolio:read',
+      createdAt: t0,
+    });
+
+    const grant2 = await storage.issueTokenGrant({
+      accessTokenHash: await hashOpaqueToken('reauth-at-2'),
+      accessTokenExpiresAt: new Date(nowMs + 3_605_000).toISOString(),
+      refreshTokenHash: await hashOpaqueToken('reauth-rt-2'),
+      refreshTokenExpiresAt: new Date(nowMs + 86_405_000).toISOString(),
+      familyId: 'fam-reauth-2',
+      userId: 'user_a',
+      clientId: 'chatgpt',
+      pluginSlug: 'fiainvest',
+      scope: 'portfolio:read',
+      createdAt: t1,
+    });
+
+    // Prior refresh token from grant1 is revoked and cannot be rotated
+    expect(
+      await storage.rotateRefreshToken({
+        tokenHash: grant1.refreshToken.tokenHash,
+        clientId: 'chatgpt',
+        nowIso: t1,
+        nextAccessTokenHash: await hashOpaqueToken('should-not-mint-at'),
+        nextAccessTokenExpiresAt: new Date(nowMs + 3_605_000).toISOString(),
+        nextRefreshTokenHash: await hashOpaqueToken('should-not-mint-rt'),
+        nextRefreshTokenExpiresAt: new Date(nowMs + 86_405_000).toISOString(),
+      }),
+    ).toEqual({ status: 'invalid' });
+
+    // revokeClientTokens revokes grant2's active access token and unused refresh token
+    expect(await storage.revokeClientTokens('user_a', 'chatgpt', t2)).toBe(1);
+    expect(
+      await storage.rotateRefreshToken({
+        tokenHash: grant2.refreshToken.tokenHash,
+        clientId: 'chatgpt',
+        nowIso: t2,
+        nextAccessTokenHash: await hashOpaqueToken('should-not-mint-at-2'),
+        nextAccessTokenExpiresAt: new Date(nowMs + 3_610_000).toISOString(),
+        nextRefreshTokenHash: await hashOpaqueToken('should-not-mint-rt-2'),
+        nextRefreshTokenExpiresAt: new Date(nowMs + 86_410_000).toISOString(),
+      }),
+    ).toEqual({ status: 'invalid' });
   });
 });

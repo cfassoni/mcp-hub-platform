@@ -4,11 +4,16 @@ import {
   type IStorageDriver,
   type IsoUtcTimestamp,
   type IssueAccessTokenInput,
+  type IssueTokenGrantInput,
+  type IssuedTokenGrant,
   type OAuthAuthCodeRecord,
   type OAuthClientKind,
   type OAuthClientRecord,
+  type OAuthRefreshTokenRecord,
   type OAuthTokenEndpointAuthMethod,
   type OAuthTokenRecord,
+  type RotateRefreshTokenInput,
+  type RotateRefreshTokenResult,
   type SaveAuthCodeInput,
   type UpsertOAuthClientInput,
   type UpsertUserCredentialInput,
@@ -96,6 +101,28 @@ CREATE INDEX IF NOT EXISTS idx_oauth_tokens_user_client_active
   ON oauth_tokens (user_id, client_id)
   WHERE revoked_at IS NULL;
 
+CREATE TABLE IF NOT EXISTS oauth_refresh_tokens (
+  token_hash TEXT PRIMARY KEY,
+  family_id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  client_id TEXT NOT NULL,
+  plugin_slug TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  replaced_by_hash TEXT,
+  revoked_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_oauth_refresh_tokens_family_active
+  ON oauth_refresh_tokens (family_id)
+  WHERE revoked_at IS NULL AND used_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_oauth_refresh_tokens_user_client_active
+  ON oauth_refresh_tokens (user_id, client_id)
+  WHERE revoked_at IS NULL AND used_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS web_sessions (
   cookie_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -160,6 +187,20 @@ type ActiveTokenRow = {
   plugin_slug: string;
   scope: string;
   expires_at: string;
+  created_at: string;
+};
+
+type RefreshTokenRow = {
+  token_hash: string;
+  family_id: string;
+  user_id: string;
+  client_id: string;
+  plugin_slug: string;
+  scope: string;
+  expires_at: string;
+  used_at: string | null;
+  replaced_by_hash: string | null;
+  revoked_at: string | null;
   created_at: string;
 };
 
@@ -480,9 +521,20 @@ export class SqliteStorageDriver implements IStorageDriver {
     return row ? mapConsumedAuthCodeRow(row) : null;
   }
 
-  async issueAccessToken(input: IssueAccessTokenInput): Promise<OAuthTokenRecord> {
+  private withImmediateTransaction<T>(fn: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      const result = fn();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  async issueAccessToken(input: IssueAccessTokenInput): Promise<OAuthTokenRecord> {
+    this.withImmediateTransaction(() => {
       this.db
         .prepare(
           'UPDATE oauth_tokens SET revoked_at = ? WHERE user_id = ? AND client_id = ? AND revoked_at IS NULL',
@@ -504,12 +556,7 @@ export class SqliteStorageDriver implements IStorageDriver {
           input.expiresAt,
           input.createdAt,
         );
-
-      this.db.exec('COMMIT');
-    } catch (error) {
-      this.db.exec('ROLLBACK');
-      throw error;
-    }
+    });
 
     return {
       tokenHash: input.tokenHash,
@@ -520,6 +567,215 @@ export class SqliteStorageDriver implements IStorageDriver {
       expiresAt: input.expiresAt,
       createdAt: input.createdAt,
     };
+  }
+
+  async issueTokenGrant(input: IssueTokenGrantInput): Promise<IssuedTokenGrant> {
+    assertValidPluginSlug(input.pluginSlug);
+
+    this.withImmediateTransaction(() => {
+      this.db
+        .prepare(
+          'UPDATE oauth_tokens SET revoked_at = ? WHERE user_id = ? AND client_id = ? AND revoked_at IS NULL',
+        )
+        .run(input.createdAt, input.userId, input.clientId);
+
+      this.db
+        .prepare(
+          'UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE user_id = ? AND client_id = ? AND revoked_at IS NULL AND used_at IS NULL',
+        )
+        .run(input.createdAt, input.userId, input.clientId);
+
+      this.db
+        .prepare(
+          `INSERT INTO oauth_tokens (
+             token_hash, user_id, client_id, plugin_slug, scope, expires_at, revoked_at, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
+        )
+        .run(
+          input.accessTokenHash,
+          input.userId,
+          input.clientId,
+          input.pluginSlug,
+          input.scope,
+          input.accessTokenExpiresAt,
+          input.createdAt,
+        );
+
+      this.db
+        .prepare(
+          `INSERT INTO oauth_refresh_tokens (
+             token_hash, family_id, user_id, client_id, plugin_slug, scope, expires_at, used_at, replaced_by_hash, revoked_at, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?)`,
+        )
+        .run(
+          input.refreshTokenHash,
+          input.familyId,
+          input.userId,
+          input.clientId,
+          input.pluginSlug,
+          input.scope,
+          input.refreshTokenExpiresAt,
+          input.createdAt,
+        );
+    });
+
+    const accessToken: OAuthTokenRecord = {
+      tokenHash: input.accessTokenHash,
+      userId: input.userId,
+      clientId: input.clientId,
+      pluginSlug: input.pluginSlug,
+      scope: input.scope,
+      expiresAt: input.accessTokenExpiresAt,
+      createdAt: input.createdAt,
+    };
+    const refreshToken: OAuthRefreshTokenRecord = {
+      tokenHash: input.refreshTokenHash,
+      familyId: input.familyId,
+      userId: input.userId,
+      clientId: input.clientId,
+      pluginSlug: input.pluginSlug,
+      scope: input.scope,
+      expiresAt: input.refreshTokenExpiresAt,
+      createdAt: input.createdAt,
+    };
+
+    return { accessToken, refreshToken };
+  }
+
+  async rotateRefreshToken(input: RotateRefreshTokenInput): Promise<RotateRefreshTokenResult> {
+    return this.withImmediateTransaction(() => {
+      const row = this.db
+        .prepare(
+          `SELECT token_hash, family_id, user_id, client_id, plugin_slug, scope, expires_at, used_at, replaced_by_hash, revoked_at, created_at
+           FROM oauth_refresh_tokens
+           WHERE token_hash = ?`,
+        )
+        .get(input.tokenHash) as RefreshTokenRow | undefined;
+
+      if (
+        row === undefined ||
+        row.client_id !== input.clientId ||
+        row.expires_at <= input.nowIso ||
+        (row.revoked_at !== null && row.used_at === null)
+      ) {
+        return { status: 'invalid' };
+      }
+
+      if (row.used_at !== null) {
+        this.db
+          .prepare(
+            'UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL AND used_at IS NULL',
+          )
+          .run(input.nowIso, row.family_id);
+
+        this.db
+          .prepare(
+            'UPDATE oauth_tokens SET revoked_at = ? WHERE user_id = ? AND client_id = ? AND revoked_at IS NULL',
+          )
+          .run(input.nowIso, row.user_id, row.client_id);
+
+        return {
+          status: 'reused',
+          userId: row.user_id,
+          clientId: row.client_id,
+          pluginSlug: row.plugin_slug,
+          familyId: row.family_id,
+        };
+      }
+
+      if (input.expectedPluginSlug !== undefined && row.plugin_slug !== input.expectedPluginSlug) {
+        return { status: 'invalid_target' };
+      }
+
+      let effectiveScope = row.scope;
+      if (input.requestedScope !== undefined) {
+        if (input.requestedScope.length === 0) {
+          return { status: 'invalid_scope' };
+        }
+        const grantedSet = row.scope === '' ? new Set<string>() : new Set(row.scope.split(' '));
+        for (const token of input.requestedScope.split(' ')) {
+          if (token.length === 0 || !grantedSet.has(token)) {
+            return { status: 'invalid_scope' };
+          }
+        }
+        effectiveScope = input.requestedScope;
+      }
+
+      this.db
+        .prepare(
+          `UPDATE oauth_refresh_tokens
+           SET used_at = ?, replaced_by_hash = ?
+           WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL`,
+        )
+        .run(input.nowIso, input.nextRefreshTokenHash, input.tokenHash);
+
+      this.db
+        .prepare(
+          `INSERT INTO oauth_refresh_tokens (
+             token_hash, family_id, user_id, client_id, plugin_slug, scope, expires_at, used_at, replaced_by_hash, revoked_at, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?)`,
+        )
+        .run(
+          input.nextRefreshTokenHash,
+          row.family_id,
+          row.user_id,
+          row.client_id,
+          row.plugin_slug,
+          effectiveScope,
+          input.nextRefreshTokenExpiresAt,
+          input.nowIso,
+        );
+
+      this.db
+        .prepare(
+          'UPDATE oauth_tokens SET revoked_at = ? WHERE user_id = ? AND client_id = ? AND revoked_at IS NULL',
+        )
+        .run(input.nowIso, row.user_id, row.client_id);
+
+      this.db
+        .prepare(
+          `INSERT INTO oauth_tokens (
+             token_hash, user_id, client_id, plugin_slug, scope, expires_at, revoked_at, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
+        )
+        .run(
+          input.nextAccessTokenHash,
+          row.user_id,
+          row.client_id,
+          row.plugin_slug,
+          effectiveScope,
+          input.nextAccessTokenExpiresAt,
+          input.nowIso,
+        );
+
+      const accessToken: OAuthTokenRecord = {
+        tokenHash: input.nextAccessTokenHash,
+        userId: row.user_id,
+        clientId: row.client_id,
+        pluginSlug: row.plugin_slug,
+        scope: effectiveScope,
+        expiresAt: input.nextAccessTokenExpiresAt,
+        createdAt: input.nowIso,
+      };
+      const refreshToken: OAuthRefreshTokenRecord = {
+        tokenHash: input.nextRefreshTokenHash,
+        familyId: row.family_id,
+        userId: row.user_id,
+        clientId: row.client_id,
+        pluginSlug: row.plugin_slug,
+        scope: effectiveScope,
+        expiresAt: input.nextRefreshTokenExpiresAt,
+        createdAt: input.nowIso,
+      };
+
+      return {
+        status: 'rotated',
+        accessToken,
+        refreshToken,
+        previousTokenHash: input.tokenHash,
+        familyId: row.family_id,
+      };
+    });
   }
 
   async getActiveTokenByHash(
@@ -542,13 +798,21 @@ export class SqliteStorageDriver implements IStorageDriver {
     clientId: string,
     revokedAtIso: IsoUtcTimestamp,
   ): Promise<number> {
-    const result = this.db
-      .prepare(
-        'UPDATE oauth_tokens SET revoked_at = ? WHERE user_id = ? AND client_id = ? AND revoked_at IS NULL',
-      )
-      .run(revokedAtIso, userId, clientId);
+    return this.withImmediateTransaction(() => {
+      const accessResult = this.db
+        .prepare(
+          'UPDATE oauth_tokens SET revoked_at = ? WHERE user_id = ? AND client_id = ? AND revoked_at IS NULL',
+        )
+        .run(revokedAtIso, userId, clientId);
 
-    return Number(result.changes);
+      this.db
+        .prepare(
+          'UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE user_id = ? AND client_id = ? AND revoked_at IS NULL AND used_at IS NULL',
+        )
+        .run(revokedAtIso, userId, clientId);
+
+      return Number(accessResult.changes);
+    });
   }
 
   async createWebSession(input: WebSessionRecord): Promise<WebSessionRecord> {

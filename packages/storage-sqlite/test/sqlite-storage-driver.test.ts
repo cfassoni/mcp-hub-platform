@@ -224,6 +224,18 @@ describe('SqliteStorageDriver user lifecycle & cascading inactivity purge', () =
           expiresAt: '2026-12-01T00:00:00.000Z',
           createdAt: '2026-11-01T00:00:00.000Z',
         });
+        await driver.issueTokenGrant({
+          accessTokenHash: `grant-access-hash-${userId}`,
+          accessTokenExpiresAt: '2026-12-01T00:00:00.000Z',
+          refreshTokenHash: `grant-refresh-hash-${userId}`,
+          refreshTokenExpiresAt: '2026-12-30T00:00:00.000Z',
+          familyId: `family-${userId}`,
+          userId,
+          clientId: 'chatgpt',
+          pluginSlug: 'fiainvest',
+          scope: 'portfolio:read',
+          createdAt: '2026-11-01T00:00:00.000Z',
+        });
         await driver.createWebSession({
           cookieHash: `cookie-hash-${userId}`,
           userId,
@@ -272,6 +284,7 @@ describe('SqliteStorageDriver user lifecycle & cascading inactivity purge', () =
           'user_credentials',
           'oauth_auth_codes',
           'oauth_tokens',
+          'oauth_refresh_tokens',
           'web_sessions',
         ]) {
           const countRow = inspector
@@ -279,6 +292,10 @@ describe('SqliteStorageDriver user lifecycle & cascading inactivity purge', () =
             .get('user-stale') as { count: number };
           expect(countRow.count).toBe(0);
         }
+        const activeRefreshCount = inspector
+          .prepare('SELECT COUNT(*) AS count FROM oauth_refresh_tokens WHERE user_id = ?')
+          .get('user-active') as { count: number };
+        expect(activeRefreshCount.count).toBe(1);
       } finally {
         inspector.close();
       }
@@ -659,6 +676,458 @@ describe('SqliteStorageDriver OAuth clients, auth codes, tokens, and web session
     expect(
       await driver.getActiveTokenByHash('tok-u1-c1-v2', '2026-11-24T12:31:00.000Z'),
     ).toBeNull();
+  });
+
+  it('issues paired access + refresh token grants, revokes prior active tokens, and rolls back on failure', async () => {
+    const driver = await createMemoryDriver();
+    await driver.upsertUser({
+      id: 'user-1',
+      email: 'u1@example.com',
+      nowIso: '2026-11-24T00:00:00.000Z',
+    });
+    await driver.upsertUser({
+      id: 'user-2',
+      email: 'u2@example.com',
+      nowIso: '2026-11-24T00:00:00.000Z',
+    });
+
+    await expect(
+      driver.issueTokenGrant({
+        accessTokenHash: 'bad-slug-at',
+        accessTokenExpiresAt: '2026-11-24T11:00:00.000Z',
+        refreshTokenHash: 'bad-slug-rt',
+        refreshTokenExpiresAt: '2026-12-24T10:00:00.000Z',
+        familyId: 'fam-bad',
+        userId: 'user-1',
+        clientId: 'client-1',
+        pluginSlug: 'Invalid Slug!',
+        scope: 'portfolio:read',
+        createdAt: '2026-11-24T10:00:00.000Z',
+      }),
+    ).rejects.toThrow();
+
+    const grant1 = await driver.issueTokenGrant({
+      accessTokenHash: 'at-u1-c1-v1',
+      accessTokenExpiresAt: '2026-11-24T11:00:00.000Z',
+      refreshTokenHash: 'rt-u1-c1-v1',
+      refreshTokenExpiresAt: '2026-12-24T10:00:00.000Z',
+      familyId: 'fam-1',
+      userId: 'user-1',
+      clientId: 'client-1',
+      pluginSlug: 'fiainvest',
+      scope: 'portfolio:read orders:simulate',
+      createdAt: '2026-11-24T10:00:00.000Z',
+    });
+
+    expect(grant1.accessToken).toEqual({
+      tokenHash: 'at-u1-c1-v1',
+      userId: 'user-1',
+      clientId: 'client-1',
+      pluginSlug: 'fiainvest',
+      scope: 'portfolio:read orders:simulate',
+      expiresAt: '2026-11-24T11:00:00.000Z',
+      createdAt: '2026-11-24T10:00:00.000Z',
+    });
+    expect('revokedAt' in grant1.accessToken).toBe(false);
+    expect(grant1.refreshToken).toEqual({
+      tokenHash: 'rt-u1-c1-v1',
+      familyId: 'fam-1',
+      userId: 'user-1',
+      clientId: 'client-1',
+      pluginSlug: 'fiainvest',
+      scope: 'portfolio:read orders:simulate',
+      expiresAt: '2026-12-24T10:00:00.000Z',
+      createdAt: '2026-11-24T10:00:00.000Z',
+    });
+    expect('usedAt' in grant1.refreshToken).toBe(false);
+    expect('replacedByHash' in grant1.refreshToken).toBe(false);
+    expect('revokedAt' in grant1.refreshToken).toBe(false);
+
+    // Other client and other user grants remain untouched
+    const otherClientGrant = await driver.issueTokenGrant({
+      accessTokenHash: 'at-u1-c2-v1',
+      accessTokenExpiresAt: '2026-11-24T12:00:00.000Z',
+      refreshTokenHash: 'rt-u1-c2-v1',
+      refreshTokenExpiresAt: '2026-12-24T10:00:00.000Z',
+      familyId: 'fam-other-client',
+      userId: 'user-1',
+      clientId: 'client-2',
+      pluginSlug: 'fiainvest',
+      scope: 'portfolio:read',
+      createdAt: '2026-11-24T10:01:00.000Z',
+    });
+    const otherUserGrant = await driver.issueTokenGrant({
+      accessTokenHash: 'at-u2-c1-v1',
+      accessTokenExpiresAt: '2026-11-24T12:00:00.000Z',
+      refreshTokenHash: 'rt-u2-c1-v1',
+      refreshTokenExpiresAt: '2026-12-24T10:00:00.000Z',
+      familyId: 'fam-other-user',
+      userId: 'user-2',
+      clientId: 'client-1',
+      pluginSlug: 'fiainvest',
+      scope: 'portfolio:read',
+      createdAt: '2026-11-24T10:02:00.000Z',
+    });
+
+    // Re-authorization for (user-1, client-1) revokes prior active access AND unused refresh tokens
+    const grant2 = await driver.issueTokenGrant({
+      accessTokenHash: 'at-u1-c1-v2',
+      accessTokenExpiresAt: '2026-11-24T12:00:00.000Z',
+      refreshTokenHash: 'rt-u1-c1-v2',
+      refreshTokenExpiresAt: '2026-12-24T11:00:00.000Z',
+      familyId: 'fam-2',
+      userId: 'user-1',
+      clientId: 'client-1',
+      pluginSlug: 'fiainvest',
+      scope: 'portfolio:read',
+      createdAt: '2026-11-24T11:00:00.000Z',
+    });
+
+    expect(await driver.getActiveTokenByHash('at-u1-c1-v1', '2026-11-24T11:00:01.000Z')).toBeNull();
+    expect(await driver.getActiveTokenByHash('at-u1-c1-v2', '2026-11-24T11:00:01.000Z')).toEqual(
+      grant2.accessToken,
+    );
+    expect(await driver.getActiveTokenByHash('at-u1-c2-v1', '2026-11-24T11:00:01.000Z')).toEqual(
+      otherClientGrant.accessToken,
+    );
+    expect(await driver.getActiveTokenByHash('at-u2-c1-v1', '2026-11-24T11:00:01.000Z')).toEqual(
+      otherUserGrant.accessToken,
+    );
+
+    // Unused-revoked rt-u1-c1-v1 returns invalid without revoking grant2
+    expect(
+      await driver.rotateRefreshToken({
+        tokenHash: 'rt-u1-c1-v1',
+        clientId: 'client-1',
+        nowIso: '2026-11-24T11:01:00.000Z',
+        nextAccessTokenHash: 'at-should-not-exist',
+        nextAccessTokenExpiresAt: '2026-11-24T12:01:00.000Z',
+        nextRefreshTokenHash: 'rt-should-not-exist',
+        nextRefreshTokenExpiresAt: '2026-12-24T11:01:00.000Z',
+      }),
+    ).toEqual({ status: 'invalid' });
+    expect(await driver.getActiveTokenByHash('at-u1-c1-v2', '2026-11-24T11:01:00.000Z')).toEqual(
+      grant2.accessToken,
+    );
+
+    // Rollback on PK collision (duplicate refreshTokenHash or accessTokenHash) or missing userId FK
+    await expect(
+      driver.issueTokenGrant({
+        accessTokenHash: 'at-collision-test',
+        accessTokenExpiresAt: '2026-11-24T13:00:00.000Z',
+        refreshTokenHash: 'rt-u2-c1-v1',
+        refreshTokenExpiresAt: '2026-12-24T12:00:00.000Z',
+        familyId: 'fam-rollback',
+        userId: 'user-1',
+        clientId: 'client-1',
+        pluginSlug: 'fiainvest',
+        scope: 'portfolio:read',
+        createdAt: '2026-11-24T11:02:00.000Z',
+      }),
+    ).rejects.toThrow();
+    await expect(
+      driver.issueTokenGrant({
+        accessTokenHash: 'at-u2-c1-v1',
+        accessTokenExpiresAt: '2026-11-24T13:00:00.000Z',
+        refreshTokenHash: 'rt-collision-test',
+        refreshTokenExpiresAt: '2026-12-24T12:00:00.000Z',
+        familyId: 'fam-rollback-2',
+        userId: 'user-1',
+        clientId: 'client-1',
+        pluginSlug: 'fiainvest',
+        scope: 'portfolio:read',
+        createdAt: '2026-11-24T11:02:00.000Z',
+      }),
+    ).rejects.toThrow();
+    await expect(
+      driver.issueTokenGrant({
+        accessTokenHash: 'at-missing-user',
+        accessTokenExpiresAt: '2026-11-24T13:00:00.000Z',
+        refreshTokenHash: 'rt-missing-user',
+        refreshTokenExpiresAt: '2026-12-24T12:00:00.000Z',
+        familyId: 'fam-missing-user',
+        userId: 'missing-user',
+        clientId: 'client-1',
+        pluginSlug: 'fiainvest',
+        scope: 'portfolio:read',
+        createdAt: '2026-11-24T11:02:00.000Z',
+      }),
+    ).rejects.toThrow();
+
+    // Prior active access and refresh tokens for (user-1, client-1) remained intact after rollbacks
+    expect(await driver.getActiveTokenByHash('at-u1-c1-v2', '2026-11-24T11:03:00.000Z')).toEqual(
+      grant2.accessToken,
+    );
+
+    // revokeClientTokens revokes both active access token and active unused refresh token
+    expect(await driver.revokeClientTokens('user-1', 'client-1', '2026-11-24T11:04:00.000Z')).toBe(
+      1,
+    );
+    expect(await driver.getActiveTokenByHash('at-u1-c1-v2', '2026-11-24T11:04:01.000Z')).toBeNull();
+    expect(
+      await driver.rotateRefreshToken({
+        tokenHash: 'rt-u1-c1-v2',
+        clientId: 'client-1',
+        nowIso: '2026-11-24T11:04:01.000Z',
+        nextAccessTokenHash: 'at-after-revoke',
+        nextAccessTokenExpiresAt: '2026-11-24T12:04:01.000Z',
+        nextRefreshTokenHash: 'rt-after-revoke',
+        nextRefreshTokenExpiresAt: '2026-12-24T11:04:01.000Z',
+      }),
+    ).toEqual({ status: 'invalid' });
+    // Other client remains unaffected
+    expect(await driver.getActiveTokenByHash('at-u1-c2-v1', '2026-11-24T11:04:01.000Z')).toEqual(
+      otherClientGrant.accessToken,
+    );
+  });
+
+  it('rotates refresh tokens atomically, enforces target/scope/expiry/client guards, and revokes family on reuse', async () => {
+    const driver = await createMemoryDriver();
+    await driver.upsertUser({
+      id: 'user-1',
+      email: 'u1@example.com',
+      nowIso: '2026-11-24T00:00:00.000Z',
+    });
+
+    await driver.issueTokenGrant({
+      accessTokenHash: 'at-v1',
+      accessTokenExpiresAt: '2026-11-24T11:00:00.000Z',
+      refreshTokenHash: 'rt-v1',
+      refreshTokenExpiresAt: '2026-12-24T10:00:00.000Z',
+      familyId: 'fam-rot',
+      userId: 'user-1',
+      clientId: 'client-1',
+      pluginSlug: 'fiainvest',
+      scope: 'portfolio:read orders:simulate',
+      createdAt: '2026-11-24T10:00:00.000Z',
+    });
+
+    // 1. Unknown hash -> invalid
+    expect(
+      await driver.rotateRefreshToken({
+        tokenHash: 'rt-unknown',
+        clientId: 'client-1',
+        nowIso: '2026-11-24T10:05:00.000Z',
+        nextAccessTokenHash: 'at-noop',
+        nextAccessTokenExpiresAt: '2026-11-24T11:05:00.000Z',
+        nextRefreshTokenHash: 'rt-noop',
+        nextRefreshTokenExpiresAt: '2026-12-24T10:05:00.000Z',
+      }),
+    ).toEqual({ status: 'invalid' });
+
+    // 2. Client mismatch -> invalid without mutating
+    expect(
+      await driver.rotateRefreshToken({
+        tokenHash: 'rt-v1',
+        clientId: 'wrong-client',
+        nowIso: '2026-11-24T10:05:00.000Z',
+        nextAccessTokenHash: 'at-noop',
+        nextAccessTokenExpiresAt: '2026-11-24T11:05:00.000Z',
+        nextRefreshTokenHash: 'rt-noop',
+        nextRefreshTokenExpiresAt: '2026-12-24T10:05:00.000Z',
+      }),
+    ).toEqual({ status: 'invalid' });
+
+    // 3. Expired (expiresAt <= nowIso) -> invalid without mutating
+    expect(
+      await driver.rotateRefreshToken({
+        tokenHash: 'rt-v1',
+        clientId: 'client-1',
+        nowIso: '2026-12-24T10:00:00.000Z',
+        nextAccessTokenHash: 'at-noop',
+        nextAccessTokenExpiresAt: '2026-12-24T11:00:00.000Z',
+        nextRefreshTokenHash: 'rt-noop',
+        nextRefreshTokenExpiresAt: '2027-01-24T10:00:00.000Z',
+      }),
+    ).toEqual({ status: 'invalid' });
+
+    // 4. Invalid target -> invalid_target without consuming rt-v1
+    expect(
+      await driver.rotateRefreshToken({
+        tokenHash: 'rt-v1',
+        clientId: 'client-1',
+        nowIso: '2026-11-24T10:05:00.000Z',
+        expectedPluginSlug: 'other-plugin',
+        nextAccessTokenHash: 'at-noop',
+        nextAccessTokenExpiresAt: '2026-11-24T11:05:00.000Z',
+        nextRefreshTokenHash: 'rt-noop',
+        nextRefreshTokenExpiresAt: '2026-12-24T10:05:00.000Z',
+      }),
+    ).toEqual({ status: 'invalid_target' });
+
+    // 5. Invalid scope (escalation, empty string, malformed spacing) -> invalid_scope without consuming rt-v1
+    for (const badScope of [
+      'portfolio:read admin:write',
+      '',
+      'portfolio:read  orders:simulate',
+      ' portfolio:read',
+    ]) {
+      expect(
+        await driver.rotateRefreshToken({
+          tokenHash: 'rt-v1',
+          clientId: 'client-1',
+          nowIso: '2026-11-24T10:05:00.000Z',
+          requestedScope: badScope,
+          nextAccessTokenHash: 'at-noop',
+          nextAccessTokenExpiresAt: '2026-11-24T11:05:00.000Z',
+          nextRefreshTokenHash: 'rt-noop',
+          nextRefreshTokenExpiresAt: '2026-12-24T10:05:00.000Z',
+        }),
+      ).toEqual({ status: 'invalid_scope' });
+    }
+
+    // 6. Rollback on PK collision leaves rt-v1 unused and at-v1 active
+    await expect(
+      driver.rotateRefreshToken({
+        tokenHash: 'rt-v1',
+        clientId: 'client-1',
+        nowIso: '2026-11-24T10:05:00.000Z',
+        nextAccessTokenHash: 'at-v1',
+        nextAccessTokenExpiresAt: '2026-11-24T11:05:00.000Z',
+        nextRefreshTokenHash: 'rt-v2-rollback',
+        nextRefreshTokenExpiresAt: '2026-12-24T10:05:00.000Z',
+      }),
+    ).rejects.toThrow();
+    expect(await driver.getActiveTokenByHash('at-v1', '2026-11-24T10:05:00.000Z')).not.toBeNull();
+
+    // 7. Valid rotation with scope downscoping
+    const rot1 = await driver.rotateRefreshToken({
+      tokenHash: 'rt-v1',
+      clientId: 'client-1',
+      nowIso: '2026-11-24T10:10:00.000Z',
+      expectedPluginSlug: 'fiainvest',
+      requestedScope: 'portfolio:read',
+      nextAccessTokenHash: 'at-v2',
+      nextAccessTokenExpiresAt: '2026-11-24T11:10:00.000Z',
+      nextRefreshTokenHash: 'rt-v2',
+      nextRefreshTokenExpiresAt: '2026-12-24T10:10:00.000Z',
+    });
+    expect(rot1).toEqual({
+      status: 'rotated',
+      previousTokenHash: 'rt-v1',
+      familyId: 'fam-rot',
+      accessToken: {
+        tokenHash: 'at-v2',
+        userId: 'user-1',
+        clientId: 'client-1',
+        pluginSlug: 'fiainvest',
+        scope: 'portfolio:read',
+        expiresAt: '2026-11-24T11:10:00.000Z',
+        createdAt: '2026-11-24T10:10:00.000Z',
+      },
+      refreshToken: {
+        tokenHash: 'rt-v2',
+        familyId: 'fam-rot',
+        userId: 'user-1',
+        clientId: 'client-1',
+        pluginSlug: 'fiainvest',
+        scope: 'portfolio:read',
+        expiresAt: '2026-12-24T10:10:00.000Z',
+        createdAt: '2026-11-24T10:10:00.000Z',
+      },
+    });
+    expect(await driver.getActiveTokenByHash('at-v1', '2026-11-24T10:10:01.000Z')).toBeNull();
+    expect(await driver.getActiveTokenByHash('at-v2', '2026-11-24T10:10:01.000Z')).not.toBeNull();
+
+    // 8. Downscoping persists: rt-v2 cannot re-escalate to dropped 'orders:simulate'
+    expect(
+      await driver.rotateRefreshToken({
+        tokenHash: 'rt-v2',
+        clientId: 'client-1',
+        nowIso: '2026-11-24T10:15:00.000Z',
+        requestedScope: 'portfolio:read orders:simulate',
+        nextAccessTokenHash: 'at-noop-2',
+        nextAccessTokenExpiresAt: '2026-11-24T11:15:00.000Z',
+        nextRefreshTokenHash: 'rt-noop-2',
+        nextRefreshTokenExpiresAt: '2026-12-24T10:15:00.000Z',
+      }),
+    ).toEqual({ status: 'invalid_scope' });
+
+    // 9. Client mismatch on already-used rt-v1 returns invalid WITHOUT revoking fam-rot
+    expect(
+      await driver.rotateRefreshToken({
+        tokenHash: 'rt-v1',
+        clientId: 'wrong-client',
+        nowIso: '2026-11-24T10:16:00.000Z',
+        nextAccessTokenHash: 'at-noop-3',
+        nextAccessTokenExpiresAt: '2026-11-24T11:16:00.000Z',
+        nextRefreshTokenHash: 'rt-noop-3',
+        nextRefreshTokenExpiresAt: '2026-12-24T10:16:00.000Z',
+      }),
+    ).toEqual({ status: 'invalid' });
+    expect(await driver.getActiveTokenByHash('at-v2', '2026-11-24T10:16:00.000Z')).not.toBeNull();
+
+    // 10. Reuse of rt-v1 by legitimate client-1 triggers 'reused', revoking rt-v2 AND at-v2
+    expect(
+      await driver.rotateRefreshToken({
+        tokenHash: 'rt-v1',
+        clientId: 'client-1',
+        nowIso: '2026-11-24T10:20:00.000Z',
+        nextAccessTokenHash: 'at-should-fail',
+        nextAccessTokenExpiresAt: '2026-11-24T11:20:00.000Z',
+        nextRefreshTokenHash: 'rt-should-fail',
+        nextRefreshTokenExpiresAt: '2026-12-24T10:20:00.000Z',
+      }),
+    ).toEqual({
+      status: 'reused',
+      userId: 'user-1',
+      clientId: 'client-1',
+      pluginSlug: 'fiainvest',
+      familyId: 'fam-rot',
+    });
+
+    expect(await driver.getActiveTokenByHash('at-v2', '2026-11-24T10:20:01.000Z')).toBeNull();
+    expect(
+      await driver.rotateRefreshToken({
+        tokenHash: 'rt-v2',
+        clientId: 'client-1',
+        nowIso: '2026-11-24T10:20:01.000Z',
+        nextAccessTokenHash: 'at-after-reuse',
+        nextAccessTokenExpiresAt: '2026-11-24T11:20:01.000Z',
+        nextRefreshTokenHash: 'rt-after-reuse',
+        nextRefreshTokenExpiresAt: '2026-12-24T10:20:01.000Z',
+      }),
+    ).toEqual({ status: 'invalid' });
+
+    // 11. Empty originally granted scope rejects any non-undefined requestedScope
+    await driver.issueTokenGrant({
+      accessTokenHash: 'at-empty-scope',
+      accessTokenExpiresAt: '2026-11-24T12:00:00.000Z',
+      refreshTokenHash: 'rt-empty-scope',
+      refreshTokenExpiresAt: '2026-12-24T11:00:00.000Z',
+      familyId: 'fam-empty',
+      userId: 'user-1',
+      clientId: 'client-empty',
+      pluginSlug: 'fiainvest',
+      scope: '',
+      createdAt: '2026-11-24T11:00:00.000Z',
+    });
+    expect(
+      await driver.rotateRefreshToken({
+        tokenHash: 'rt-empty-scope',
+        clientId: 'client-empty',
+        nowIso: '2026-11-24T11:05:00.000Z',
+        requestedScope: 'portfolio:read',
+        nextAccessTokenHash: 'at-empty-noop',
+        nextAccessTokenExpiresAt: '2026-11-24T12:05:00.000Z',
+        nextRefreshTokenHash: 'rt-empty-noop',
+        nextRefreshTokenExpiresAt: '2026-12-24T11:05:00.000Z',
+      }),
+    ).toEqual({ status: 'invalid_scope' });
+    const rotEmpty = await driver.rotateRefreshToken({
+      tokenHash: 'rt-empty-scope',
+      clientId: 'client-empty',
+      nowIso: '2026-11-24T11:06:00.000Z',
+      nextAccessTokenHash: 'at-empty-v2',
+      nextAccessTokenExpiresAt: '2026-11-24T12:06:00.000Z',
+      nextRefreshTokenHash: 'rt-empty-v2',
+      nextRefreshTokenExpiresAt: '2026-12-24T11:06:00.000Z',
+    });
+    expect(rotEmpty.status).toBe('rotated');
+    if (rotEmpty.status === 'rotated') {
+      expect(rotEmpty.accessToken.scope).toBe('');
+      expect(rotEmpty.refreshToken.scope).toBe('');
+    }
   });
 
   it('creates, fetches active, expires, and deletes web sessions', async () => {
