@@ -8,12 +8,15 @@ import type {
   IStorageDriver,
   IsoUtcTimestamp,
   IssueAccessTokenInput,
+  IssueTokenGrantInput,
+  IssuedTokenGrant,
   JsonPrimitive,
   JsonSchema,
   JsonValue,
   OAuthAuthCodeRecord,
   OAuthClientKind,
   OAuthClientRecord,
+  OAuthRefreshTokenRecord,
   OAuthTokenEndpointAuthMethod,
   OAuthTokenRecord,
   PluginAuthRequirements,
@@ -31,6 +34,8 @@ import type {
   PromptRole,
   ResourceContent,
   ResourceDefinition,
+  RotateRefreshTokenInput,
+  RotateRefreshTokenResult,
   SaveAuthCodeInput,
   TextResourceContent,
   ToolAnnotations,
@@ -527,7 +532,66 @@ describe('storage and vault contracts', () => {
     expect(session.cookieHash).toBe('dummy-cookie-sha256');
   });
 
-  it('defines input DTOs and all 20 async IStorageDriver method signatures', () => {
+  it('defines input DTOs and all 22 async IStorageDriver method signatures', () => {
+    expectTypeOf<OAuthRefreshTokenRecord>().toEqualTypeOf<{
+      readonly tokenHash: string;
+      readonly familyId: string;
+      readonly userId: string;
+      readonly clientId: string;
+      readonly pluginSlug: string;
+      readonly scope: string;
+      readonly expiresAt: IsoUtcTimestamp;
+      readonly usedAt?: IsoUtcTimestamp;
+      readonly replacedByHash?: string;
+      readonly revokedAt?: IsoUtcTimestamp;
+      readonly createdAt: IsoUtcTimestamp;
+    }>();
+    expectTypeOf<IssueTokenGrantInput>().toEqualTypeOf<{
+      readonly accessTokenHash: string;
+      readonly accessTokenExpiresAt: IsoUtcTimestamp;
+      readonly refreshTokenHash: string;
+      readonly refreshTokenExpiresAt: IsoUtcTimestamp;
+      readonly familyId: string;
+      readonly userId: string;
+      readonly clientId: string;
+      readonly pluginSlug: string;
+      readonly scope: string;
+      readonly createdAt: IsoUtcTimestamp;
+    }>();
+    expectTypeOf<IssuedTokenGrant>().toEqualTypeOf<{
+      readonly accessToken: OAuthTokenRecord;
+      readonly refreshToken: OAuthRefreshTokenRecord;
+    }>();
+    expectTypeOf<RotateRefreshTokenInput>().toEqualTypeOf<{
+      readonly tokenHash: string;
+      readonly clientId: string;
+      readonly nowIso: IsoUtcTimestamp;
+      readonly expectedPluginSlug?: string;
+      readonly requestedScope?: string;
+      readonly nextAccessTokenHash: string;
+      readonly nextAccessTokenExpiresAt: IsoUtcTimestamp;
+      readonly nextRefreshTokenHash: string;
+      readonly nextRefreshTokenExpiresAt: IsoUtcTimestamp;
+    }>();
+    expectTypeOf<RotateRefreshTokenResult>().toEqualTypeOf<
+      | {
+          readonly status: 'rotated';
+          readonly accessToken: OAuthTokenRecord;
+          readonly refreshToken: OAuthRefreshTokenRecord;
+          readonly previousTokenHash: string;
+          readonly familyId: string;
+        }
+      | {
+          readonly status: 'reused';
+          readonly userId: string;
+          readonly clientId: string;
+          readonly pluginSlug: string;
+          readonly familyId: string;
+        }
+      | { readonly status: 'invalid' }
+      | { readonly status: 'invalid_scope' }
+      | { readonly status: 'invalid_target' }
+    >();
     expectTypeOf<UpsertUserInput>().toEqualTypeOf<{
       readonly id: string;
       readonly email: string;
@@ -569,6 +633,8 @@ describe('storage and vault contracts', () => {
       | 'saveAuthCode'
       | 'consumeAuthCode'
       | 'issueAccessToken'
+      | 'issueTokenGrant'
+      | 'rotateRefreshToken'
       | 'getActiveTokenByHash'
       | 'revokeClientTokens'
       | 'createWebSession'
@@ -616,6 +682,12 @@ describe('storage and vault contracts', () => {
     >();
     expectTypeOf<IStorageDriver['issueAccessToken']>().toEqualTypeOf<
       (input: IssueAccessTokenInput) => Promise<OAuthTokenRecord>
+    >();
+    expectTypeOf<IStorageDriver['issueTokenGrant']>().toEqualTypeOf<
+      (input: IssueTokenGrantInput) => Promise<IssuedTokenGrant>
+    >();
+    expectTypeOf<IStorageDriver['rotateRefreshToken']>().toEqualTypeOf<
+      (input: RotateRefreshTokenInput) => Promise<RotateRefreshTokenResult>
     >();
     expectTypeOf<IStorageDriver['getActiveTokenByHash']>().toEqualTypeOf<
       (tokenHash: string, nowIso: IsoUtcTimestamp) => Promise<OAuthTokenRecord | null>

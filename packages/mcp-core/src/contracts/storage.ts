@@ -75,6 +75,21 @@ export interface OAuthTokenRecord {
   readonly createdAt: IsoUtcTimestamp;
 }
 
+/** Hashed OAuth 2.1 rotating refresh token record belonging to a rotation family. */
+export interface OAuthRefreshTokenRecord {
+  readonly tokenHash: string;
+  readonly familyId: string;
+  readonly userId: string;
+  readonly clientId: string;
+  readonly pluginSlug: string;
+  readonly scope: string;
+  readonly expiresAt: IsoUtcTimestamp;
+  readonly usedAt?: IsoUtcTimestamp;
+  readonly replacedByHash?: string;
+  readonly revokedAt?: IsoUtcTimestamp;
+  readonly createdAt: IsoUtcTimestamp;
+}
+
 /** Hashed portal SSO session cookie record (`mcphub_session`). */
 export interface WebSessionRecord {
   readonly cookieHash: string;
@@ -117,6 +132,59 @@ export type SaveAuthCodeInput = Omit<OAuthAuthCodeRecord, 'usedAt'>;
 /** Input payload for issuing a new active OAuth 2.1 access token. */
 export type IssueAccessTokenInput = Omit<OAuthTokenRecord, 'revokedAt'>;
 
+/** Input payload for atomically issuing a paired OAuth 2.1 access + refresh token grant. */
+export interface IssueTokenGrantInput {
+  readonly accessTokenHash: string;
+  readonly accessTokenExpiresAt: IsoUtcTimestamp;
+  readonly refreshTokenHash: string;
+  readonly refreshTokenExpiresAt: IsoUtcTimestamp;
+  readonly familyId: string;
+  readonly userId: string;
+  readonly clientId: string;
+  readonly pluginSlug: string;
+  readonly scope: string;
+  readonly createdAt: IsoUtcTimestamp;
+}
+
+/** Paired access + refresh token records returned by {@link IStorageDriver.issueTokenGrant}. */
+export interface IssuedTokenGrant {
+  readonly accessToken: OAuthTokenRecord;
+  readonly refreshToken: OAuthRefreshTokenRecord;
+}
+
+/** Input payload for atomically validating and rotating a single-use refresh token. */
+export interface RotateRefreshTokenInput {
+  readonly tokenHash: string;
+  readonly clientId: string;
+  readonly nowIso: IsoUtcTimestamp;
+  readonly expectedPluginSlug?: string;
+  readonly requestedScope?: string;
+  readonly nextAccessTokenHash: string;
+  readonly nextAccessTokenExpiresAt: IsoUtcTimestamp;
+  readonly nextRefreshTokenHash: string;
+  readonly nextRefreshTokenExpiresAt: IsoUtcTimestamp;
+}
+
+/** Discriminated result returned by {@link IStorageDriver.rotateRefreshToken}. */
+export type RotateRefreshTokenResult =
+  | {
+      readonly status: 'rotated';
+      readonly accessToken: OAuthTokenRecord;
+      readonly refreshToken: OAuthRefreshTokenRecord;
+      readonly previousTokenHash: string;
+      readonly familyId: string;
+    }
+  | {
+      readonly status: 'reused';
+      readonly userId: string;
+      readonly clientId: string;
+      readonly pluginSlug: string;
+      readonly familyId: string;
+    }
+  | { readonly status: 'invalid' }
+  | { readonly status: 'invalid_scope' }
+  | { readonly status: 'invalid_target' };
+
 /** Runtime-portable async persistence abstraction backed by SQLite or Cloudflare D1. */
 export interface IStorageDriver {
   migrate(): Promise<void>;
@@ -139,6 +207,8 @@ export interface IStorageDriver {
   consumeAuthCode(codeHash: string, nowIso: IsoUtcTimestamp): Promise<OAuthAuthCodeRecord | null>;
 
   issueAccessToken(input: IssueAccessTokenInput): Promise<OAuthTokenRecord>;
+  issueTokenGrant(input: IssueTokenGrantInput): Promise<IssuedTokenGrant>;
+  rotateRefreshToken(input: RotateRefreshTokenInput): Promise<RotateRefreshTokenResult>;
   getActiveTokenByHash(
     tokenHash: string,
     nowIso: IsoUtcTimestamp,
