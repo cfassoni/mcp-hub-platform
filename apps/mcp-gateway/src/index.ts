@@ -433,6 +433,8 @@ export type {
   McpSessionRecord,
   McpSessionStore,
   McpSessionStoreOptions,
+  McpToolCallLogEvent,
+  McpToolCallLogger,
   ResolveExecutionContextFn,
   StreamableHttpOptions,
 } from './mcp/streamable-http.js';

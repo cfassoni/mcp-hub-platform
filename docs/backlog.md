@@ -300,6 +300,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | **TSK-06.2** (#2) | GitHub Actions CI Pipeline | Standard | done | TSK-01.1 | Automated workflow running `npm run gate` and security/SCA checks on PRs. |
 | **TSK-06.3** | End-to-End Multi-Client Homologation | Complex | done | TSK-04.5, TSK-05.3 | Standalone spec `docs/architecture/multi-client-homologation.md`, prior live OAuth verification for Claude/ChatGPT/Gemini (Web & Desktop; Cursor and other harnesses excluded per PO decision), and unified Triad E2E acceptance suite `apps/mcp-gateway/test/multi-client-homologation-e2e.test.ts` with 100% V8 statement coverage. |
 | **TSK-06.4** (#9) | Support SEP-2640 MCP Skills Extension | Complex | done | TSK-03.2, TSK-04.5 | Standalone spec `docs/architecture/sep-2640-mcp-skills-extension.md`; `@mcphub/core` skill contracts, SHA-256 manifest helpers & optional `IMcpPlugin.registerSkills?`; `@mcphub/gateway` Streamable HTTP `initialize` extension advertisement, `skills/list`, `skills/get`, and `skill://` `resources/read` dispatch; and `@mcphub/plugin-fiainvest` 3 `pt-BR` Agent Skills; 100% V8 coverage. |
+| **TSK-06.5** (#114) | Structured `tool_call` Logging & FIA Invest Upstream Telemetry Wiring | Standard | done | TSK-03.2, TSK-08.2 | Emit sanitized structured JSON `tool_call` log events in `apps/mcp-gateway/src/mcp/streamable-http.ts` (`slug`, `tool`, `duration_ms`, `isError`, optional `upstream_status`/`upstream_path`) and wire FIA Invest `onTelemetry` to the gateway structured logger in `apps/mcp-gateway/src/node-server.ts`; 100% coverage. |
 
 ### Micro-Spec: `TSK-06.0` (#60) — Gateway Runtime & Containerfile Plugin Wiring
 
@@ -342,6 +343,19 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
    - `apps/mcp-gateway/src/purge.ts` remains strictly Web Standards (zero `node:*`, zero `process.env`); cascading deletion removes `user_credentials`, `oauth_auth_codes`, `oauth_tokens`, and `web_sessions` for `last_activity_at < cutoffIso` while preserving boundary and active users; zero PII/secret logging; zero `/* v8 ignore */`.
 4. **Verification Criteria:**
    - Red test in `apps/mcp-gateway/test/purge.test.ts` fails pre-implementation; post-implementation `npm run build`, `npm run gate` (100% statement coverage), and `npm audit --audit-level=high` exit `0`.
+
+### Micro-Spec: `TSK-06.5` (#114) — Structured `tool_call` Logging & Upstream Telemetry Wiring
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* Emit structured `tool_call` log events from `tools/call` dispatch in `apps/mcp-gateway/src/mcp/streamable-http.ts`, export `McpToolCallLogEvent` / `McpToolCallLogger` in `apps/mcp-gateway/src/index.ts`, wire `createFiaInvestPlugin({ onTelemetry })` to `createUpstreamTelemetryLogger` in `apps/mcp-gateway/src/node-server.ts`, and add `apps/mcp-gateway/test/tool-call-logging.test.ts`.
+   - *Non-Scope:* Metrics backends, distributed tracing, log shipping, or modifying `plugins/fiainvest`.
+2. **Input/Output Contract:**
+   - `McpToolCallLogEvent`: `{ ts, level: 'info' | 'warn', event: 'tool_call', slug, tool, duration_ms, isError, upstream_status?, upstream_path? }`; `StreamableHttpOptions` adds optional `onToolCall` and `now`; default logger writes JSON to `console.info` / `console.warn`.
+   - `UpstreamTelemetryLogEvent` & `createUpstreamTelemetryLogger(slug, sink?)` map `UpstreamTelemetryEvent` to `{ ts, level: 'warn', event: 'upstream_telemetry', slug, telemetry_type, endpoint_path, status?, cooldown_seconds?, active_count?, queue_depth?, duration_ms? }` and wire into `createNodeGatewayServer`.
+3. **Invariants & Failure Modes:**
+   - Zero Secret Leakage: never log tool arguments, result payloads, error bodies/messages, tokens, session IDs, user IDs, account IDs, query params, or PII; `upstream_path` and `endpoint_path` strip origin/query/fragment; `streamable-http.ts` remains pure Web Standards with zero `/* v8 ignore */`.
+4. **Verification Criteria:**
+   - Red tests in `apps/mcp-gateway/test/tool-call-logging.test.ts` fail pre-implementation; post-implementation `npm run build`, `npm run gate` (100% V8 statement coverage), and `npm audit --audit-level=high` exit `0`.
 
 ---
 
