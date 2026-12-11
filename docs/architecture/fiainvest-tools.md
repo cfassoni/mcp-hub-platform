@@ -366,6 +366,7 @@ Every `execute(args)` call MUST validate `args` before invoking `client` or `dis
   }
   ```
 - **Zero Secret Leakage:** Tool outputs and `isError: true` messages MUST NEVER include Bearer tokens, refresh tokens, passwords, `Authorization` headers, or raw stack traces (`docs/rules/core-invariants.md §4`).
+- **Internal `pricing_account_source` Identifier Stripping (`TSK-04.18` / #116):** Every FIA Invest tool response recursively strips any key equal to `pricing_account_source` or ending in `_pricing_account_source` when its value is purely numeric (`/^\d+$/` string or non-negative integer number). Meaningful textual markers (`"Black-Scholes"`, `"yfinance"`, `"B3 close price"`, etc.), `null`, key ordering, numeric precision, and all other fields remain byte-for-byte identical to upstream.
 
 ### 4.3 Upstream Contract Inviolability & Web Standards
 

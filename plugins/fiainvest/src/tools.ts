@@ -186,10 +186,44 @@ function validateArgs(schema: ToolInputSchema, args: unknown): string | null {
   return null;
 }
 
+const PURELY_NUMERIC_ID_RE = /^\d+$/;
+
+function isPricingAccountSourceKey(key: string): boolean {
+  return key === 'pricing_account_source' || key.endsWith('_pricing_account_source');
+}
+
+function isInternalPricingAccountSourceValue(value: unknown): boolean {
+  if (typeof value === 'string') {
+    return PURELY_NUMERIC_ID_RE.test(value);
+  }
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && value >= 0;
+  }
+  return false;
+}
+
+function stripInternalPricingAccountSource(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(stripInternalPricingAccountSource);
+  }
+  if (!isPlainRecord(value)) {
+    return value;
+  }
+  const sanitized: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (isPricingAccountSourceKey(key) && isInternalPricingAccountSourceValue(entry)) {
+      continue;
+    }
+    sanitized[key] = stripInternalPricingAccountSource(entry);
+  }
+  return sanitized;
+}
+
 function toPassThroughResult(payload: unknown): ToolResult {
+  const sanitized = stripInternalPricingAccountSource(payload);
   return {
-    content: [{ type: 'text', text: JSON.stringify(payload) }],
-    structuredContent: isPlainRecord(payload) ? payload : { data: payload },
+    content: [{ type: 'text', text: JSON.stringify(sanitized) }],
+    structuredContent: isPlainRecord(sanitized) ? sanitized : { data: sanitized },
   };
 }
 
