@@ -1318,3 +1318,116 @@ describe('TSK-04.13 consultar_posicoes_carteira Custody Tool', () => {
     expect(receivedSignals.every((s) => s instanceof AbortSignal)).toBe(true);
   });
 });
+
+describe('TSK-04.18 pricing_account_source numeric identifier stripping (#116)', () => {
+  it('strips purely numeric pricing_account_source while preserving Black-Scholes, yfinance, B3 close price, and null', async () => {
+    const monitorFixture = loadFixture('options-monitor-pricing-sources.json');
+    const expirationDates = loadFixture('option-expiration-dates.json');
+    const { client, discovery } = createHarness((url) => {
+      switch (url.pathname) {
+        case '/api/options_income/option_expiration_dates/':
+          return jsonResponse(expirationDates);
+        case '/api/options_income/options_monitor_builder/':
+          return jsonResponse(monitorFixture);
+        default:
+          return jsonResponse({}, 404);
+      }
+    });
+
+    const tools = createFiaInvestTools(client, discovery);
+    const res = await getTool(tools, 'consultar_monitor_opcoes').execute({
+      base_ticker: 'PETR4',
+      expiration_date: '2026-12-18',
+    });
+
+    expect(res.isError).toBeUndefined();
+    const rawText = (res.content[0] as { text: string }).text;
+    expect(rawText).not.toContain('7654321');
+    expect(JSON.parse(rawText)).toEqual(res.structuredContent);
+
+    const structured = res.structuredContent as {
+      base_ticker: string;
+      spot_price: number;
+      calls: Array<Record<string, unknown>>;
+      puts: Array<Record<string, unknown>>;
+      records: Array<Record<string, unknown>>;
+    };
+    expect(structured.base_ticker).toBe('PETR4');
+    expect(structured.spot_price).toBe(37.85);
+    expect(structured.calls[0]).not.toHaveProperty('pricing_account_source');
+    expect(Object.keys(structured.calls[0]!)).toEqual([
+      'ticker',
+      'strike',
+      'delta',
+      'bid',
+      'ask',
+      'iv',
+    ]);
+    expect(structured.puts[0]?.pricing_account_source).toBe('Black-Scholes');
+    expect(structured.records).toEqual([
+      { ticker: 'PETRL380', price_status: 'UPDATED' },
+      { ticker: 'PETRL390', price_status: 'ESTIMATED', pricing_account_source: 'Black-Scholes' },
+      { ticker: 'PETRX370', price_status: 'DELAYED', pricing_account_source: 'yfinance' },
+      { ticker: 'PETRX380', price_status: 'OUTDATED', pricing_account_source: 'B3 close price' },
+      { ticker: 'PETRX390', price_status: 'UNKNOWN', pricing_account_source: null },
+    ]);
+  });
+
+  it('recursively strips top-level, array, nested, and *_pricing_account_source numeric ids while preserving key order', async () => {
+    const simplifiedList = loadFixture('simplified-list.json');
+    const positionsFixture = loadFixture('positions-pricing-sources.json');
+    const accountOpenOptions = loadFixture('account-open-options.json');
+
+    const { client, discovery } = createHarness((url) => {
+      switch (url.pathname) {
+        case '/api/wallet/wallets/simplified_list/':
+          return jsonResponse(simplifiedList);
+        case '/api/wallet/current_positions/':
+          return jsonResponse(positionsFixture);
+        case '/api/wallet/account_open_options_positions/':
+          return jsonResponse(accountOpenOptions);
+        default:
+          return jsonResponse({}, 404);
+      }
+    });
+
+    const tools = createFiaInvestTools(client, discovery);
+    const res = await getTool(tools, 'consultar_posicoes_carteira').execute({});
+
+    expect(res.isError).toBeUndefined();
+    const rawText = (res.content[0] as { text: string }).text;
+    for (const forbidden of ['1234567', '7654321', '9876543']) {
+      expect(rawText).not.toContain(forbidden);
+    }
+    expect(JSON.parse(rawText)).toEqual(res.structuredContent);
+
+    const structured = res.structuredContent as {
+      current_positions: {
+        results: Array<Record<string, unknown>>;
+      } & Record<string, unknown>;
+    };
+    const cp = structured.current_positions;
+    expect(cp).not.toHaveProperty('pricing_account_source');
+    expect(Object.keys(cp)).toEqual(['count', 'next', 'previous', 'results']);
+
+    const firstResult = cp.results[0]!;
+    expect(firstResult).not.toHaveProperty('last_market_price_pricing_account_source');
+    expect(Object.keys(firstResult)).toEqual([
+      'id',
+      'ticker',
+      'last_market_price',
+      'price_details',
+    ]);
+    expect(Object.keys(firstResult.price_details as Record<string, unknown>)).toEqual([
+      'last_price',
+    ]);
+    expect((firstResult.price_details as Record<string, unknown>).last_price).toBe(36.8);
+
+    const secondResult = cp.results[1]!;
+    expect(secondResult).not.toHaveProperty('last_market_price_pricing_account_source');
+    expect((secondResult.price as Record<string, unknown>).pricing_account_source).toBe('yfinance');
+
+    const thirdResult = cp.results[2]!;
+    expect(thirdResult.last_market_price_pricing_account_source).toBe('B3 close price');
+  });
+});

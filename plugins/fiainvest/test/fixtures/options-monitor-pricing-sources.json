@@ -1,0 +1,54 @@
+{
+  "base_ticker": "PETR4",
+  "spot_price": 37.85,
+  "expiration_date": "2026-12-18",
+  "calls": [
+    {
+      "ticker": "PETRL380",
+      "strike": 38.0,
+      "delta": 0.48,
+      "bid": 1.12,
+      "ask": 1.15,
+      "iv": 0.34,
+      "pricing_account_source": "7654321"
+    }
+  ],
+  "puts": [
+    {
+      "ticker": "PETRX370",
+      "strike": 37.0,
+      "delta": -0.35,
+      "bid": 0.85,
+      "ask": 0.89,
+      "iv": 0.36,
+      "pricing_account_source": "Black-Scholes"
+    }
+  ],
+  "records": [
+    {
+      "ticker": "PETRL380",
+      "price_status": "UPDATED",
+      "pricing_account_source": "7654321"
+    },
+    {
+      "ticker": "PETRL390",
+      "price_status": "ESTIMATED",
+      "pricing_account_source": "Black-Scholes"
+    },
+    {
+      "ticker": "PETRX370",
+      "price_status": "DELAYED",
+      "pricing_account_source": "yfinance"
+    },
+    {
+      "ticker": "PETRX380",
+      "price_status": "OUTDATED",
+      "pricing_account_source": "B3 close price"
+    },
+    {
+      "ticker": "PETRX390",
+      "price_status": "UNKNOWN",
+      "pricing_account_source": null
+    }
+  ]
+}

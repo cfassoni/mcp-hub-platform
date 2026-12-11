@@ -381,6 +381,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | **TSK-04.15** (#112) | Remove `default: 1` from `page` in `consultar_posicoes_carteira` | Standard | done | TSK-04.13 | Remove `default: 1` on `page` in `consultar_posicoes_carteira.inputSchema` only, preserve strict `nome_carteira` vs `page`/`limite` mutual-exclusion validation, update `docs/architecture/fiainvest-posicoes-carteira.md` & tests; 100% coverage. |
 | **TSK-04.16** (#115) | Expose `status` and `date` Filters in `consultar_ranking_ia` | Standard | done | TSK-04.15 | Add optional pass-through `status` (`MID_DAY` \| `OPEN`) and `date` (`YYYY-MM-DD`) inputs to `consultar_ranking_ia` with `pt-BR` descriptions, live upstream probe verification, updated `docs/architecture/fiainvest-tools.md` §3.4, and 100% coverage. |
 | **TSK-04.17** (#113) | Align FIA Invest Tool Descriptions with Upstream Scope & Pagination | Standard | done | TSK-04.16 | Reword `pt-BR` descriptions for `obter_acoes_a_realizar`, `consultar_notificacoes`, `consultar_ranking_ia`, `consultar_pnl_e_renda`, and pagination guidance across all 6 paginated tools without altering request params or response payloads; update architecture docs & tests; 100% coverage. |
+| **TSK-04.18** (#116) | Strip Internal Numeric `pricing_account_source` Identifiers from Tool Responses | Standard | done | TSK-04.17 | Recursively strip `pricing_account_source` and `*_pricing_account_source` keys when value is purely numeric (`/^\d+$/` or non-negative integer) across all FIA Invest tool responses while preserving textual markers (`"Black-Scholes"`, `"yfinance"`, `"B3 close price"`), add fixtures covering both shapes, update `docs/architecture/fiainvest-tools.md` §4.2 & tests; 100% coverage. |
 
 ### Micro-Spec: `TSK-04.7` (#75) — Surface Sanitized Upstream `4xx` Error Bodies
 
@@ -467,6 +468,18 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
    - Zero request/response behavioral changes; zero `/* v8 ignore */`.
 4. **Verification Criteria:**
    - Red description tests first in `plugins/fiainvest/test/tools.test.ts`; `npm run build`, `npm run gate` (100% V8 statement coverage), and `npm audit --audit-level=high` exit `0`.
+
+### Micro-Spec: `TSK-04.18` (#116) — Strip Internal Numeric `pricing_account_source` Identifiers
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* Recursive sanitization in `toPassThroughResult` (`plugins/fiainvest/src/tools.ts`), `docs/architecture/fiainvest-tools.md` §4.2, new offline fixtures (`plugins/fiainvest/test/fixtures/options-monitor-pricing-sources.json`, `plugins/fiainvest/test/fixtures/positions-pricing-sources.json`), and `plugins/fiainvest/test/tools.test.ts`.
+   - *Non-Scope:* Modifying existing fixtures, renaming/replacing the field, synthesizing a `"market"` marker, or altering any other keys/values.
+2. **Input/Output Contract:**
+   - For every FIA Invest tool response (both `content[0].text` and `structuredContent`), recursively strip any key equal to `pricing_account_source` or ending in `_pricing_account_source` when its value is purely numeric (`/^\d+$/` string or non-negative integer number); retain all textual markers (`"Black-Scholes"`, `"yfinance"`, `"B3 close price"`, etc.) and `null` verbatim.
+3. **Invariants & Failure Modes:**
+   - Exact property ordering, numeric values, and unrelated fields remain byte-for-byte identical to upstream; zero `/* v8 ignore */`.
+4. **Verification Criteria:**
+   - Red tests first in `plugins/fiainvest/test/tools.test.ts`; `npm run build`, `npm run gate` (100% V8 statement coverage), and `npm audit --audit-level=high` exit `0`.
 
 ---
 

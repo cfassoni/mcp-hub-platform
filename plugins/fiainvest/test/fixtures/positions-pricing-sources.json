@@ -1,0 +1,34 @@
+{
+  "count": 3,
+  "next": null,
+  "previous": null,
+  "pricing_account_source": "1234567",
+  "results": [
+    {
+      "id": 3001,
+      "ticker": "PETR4",
+      "last_market_price": 36.8,
+      "last_market_price_pricing_account_source": "7654321",
+      "price_details": {
+        "pricing_account_source": "7654321",
+        "last_price": 36.8
+      }
+    },
+    {
+      "id": 3002,
+      "ticker": "VALE3",
+      "last_market_price": 64.5,
+      "last_market_price_pricing_account_source": 9876543,
+      "price": {
+        "pricing_account_source": "yfinance",
+        "value": 36.75
+      }
+    },
+    {
+      "id": 3003,
+      "ticker": "BBAS3",
+      "last_market_price": 26.1,
+      "last_market_price_pricing_account_source": "B3 close price"
+    }
+  ]
+}
