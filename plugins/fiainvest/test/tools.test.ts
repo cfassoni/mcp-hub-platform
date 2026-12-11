@@ -926,7 +926,6 @@ describe('TSK-04.13 consultar_posicoes_carteira Custody Tool', () => {
         page: {
           type: 'integer',
           minimum: 1,
-          default: 1,
           description:
             'Número da página para posições atuais em custódia no modo consolidado (inicia em 1; não usar com nome_carteira).',
         },
@@ -941,6 +940,8 @@ describe('TSK-04.13 consultar_posicoes_carteira Custody Tool', () => {
       required: [],
       additionalProperties: false,
     });
+    expect(tool.inputSchema.properties?.page).not.toHaveProperty('default');
+    expect(getTool(tools, 'consultar_notificacoes').inputSchema.properties?.page?.default).toBe(1);
   });
 
   it('executes account-wide consolidated mode without args and with pagination', async () => {

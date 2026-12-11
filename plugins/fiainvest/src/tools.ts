@@ -789,7 +789,8 @@ const TOOL_SPECS: readonly ToolSpec[] = [
             'Nome, código ou ID da carteira ativa (ações ou caixa). Se omitido, retorna a visão consolidada da conta.',
         },
         page: {
-          ...PAGE_SCHEMA,
+          type: 'integer',
+          minimum: 1,
           description:
             'Número da página para posições atuais em custódia no modo consolidado (inicia em 1; não usar com nome_carteira).',
         },
