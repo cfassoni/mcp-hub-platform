@@ -1,4 +1,19 @@
-import { sanitizeUpstreamText, type PluginExecutionContext, type ToolResult } from '@mcphub/core';
+import {
+  DEFAULT_SKILLS_CACHE_TTL_MS,
+  MCP_SKILLS_EXTENSION_ID,
+  SKILL_ENTRY_FILENAME,
+  SKILL_URI_SCHEME,
+  buildSkillEntry,
+  buildSkillUri,
+  isValidSkillName,
+  sanitizeUpstreamText,
+  type IMcpPlugin,
+  type PluginExecutionContext,
+  type SkillCacheScope,
+  type SkillDefinition,
+  type SkillEntry,
+  type ToolResult,
+} from '@mcphub/core';
 import { McpAuthError } from './auth-context.js';
 import type { McpPluginDispatchContext, McpPluginDispatchHandler } from './slug-router.js';
 
@@ -17,6 +32,8 @@ export const MCP_MAX_BODY_BYTES = 1_048_576;
 export const DEFAULT_MCP_SESSION_TTL_MS = 3_600_000;
 export const DEFAULT_MCP_MAX_SESSIONS = 10_000;
 export const DEFAULT_SSE_KEEPALIVE_MS = 25_000;
+export const DEFAULT_SKILLS_PAGE_SIZE = 50;
+export { DEFAULT_SKILLS_CACHE_TTL_MS };
 
 export type McpProtocolVersion = (typeof SUPPORTED_MCP_PROTOCOL_VERSIONS)[number];
 
@@ -72,6 +89,21 @@ export type ResolveExecutionContextFn = (
   ctx: McpPluginDispatchContext,
 ) => Promise<PluginExecutionContext> | PluginExecutionContext;
 
+/** Result payload returned by SEP-2640 `skills/list`. */
+export interface ListSkillsResult {
+  readonly skills: readonly SkillEntry[];
+  readonly nextCursor?: string;
+  readonly ttlMs: number;
+  readonly cacheScope: SkillCacheScope;
+}
+
+/** Result payload returned by SEP-2640 `skills/get`. */
+export interface GetSkillResult {
+  readonly skill: SkillEntry;
+  readonly ttlMs: number;
+  readonly cacheScope: SkillCacheScope;
+}
+
 /** Configuration options for `createStreamableHttpHandler`. */
 export interface StreamableHttpOptions {
   readonly sessionStore?: McpSessionStore;
@@ -80,6 +112,8 @@ export interface StreamableHttpOptions {
   readonly maxBodyBytes?: number;
   readonly serverMetadata?: Readonly<Record<string, McpServerMetadataOverride>>;
   readonly sseKeepaliveMs?: number;
+  readonly skillsPageSize?: number;
+  readonly skillsCacheTtlMs?: number;
 }
 
 type JsonRpcId = string | number | null;
@@ -456,6 +490,58 @@ function isStringRecord(value: unknown): value is Record<string, string> {
   return isPlainObject(value) && Object.values(value).every((entry) => typeof entry === 'string');
 }
 
+function encodeSkillsCursor(offset: number): string {
+  const raw = `o:${String(offset)}`;
+  return btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function parseSkillsCursorOffset(cursor: string): number | null {
+  if (cursor.length === 0 || !/^[A-Za-z0-9_-]+$/.test(cursor)) {
+    return null;
+  }
+  const base64 = cursor.replace(/-/g, '+').replace(/_/g, '/');
+  const padLength = (4 - (base64.length % 4)) % 4;
+  const padded = `${base64}${'='.repeat(padLength)}`;
+  let decoded: string;
+  try {
+    decoded = atob(padded);
+  } catch {
+    return null;
+  }
+  const match = /^o:(\d+)$/.exec(decoded);
+  if (match === null) {
+    return null;
+  }
+  const offset = Number(match[1]);
+  return Number.isSafeInteger(offset) ? offset : null;
+}
+
+function isValidSkillEntryUri(uri: string): boolean {
+  const suffix = `/${SKILL_ENTRY_FILENAME}`;
+  if (!uri.startsWith(SKILL_URI_SCHEME) || !uri.endsWith(suffix)) {
+    return false;
+  }
+  const skillName = uri.slice(SKILL_URI_SCHEME.length, uri.length - suffix.length);
+  return isValidSkillName(skillName);
+}
+
+async function loadValidatedSkills(
+  registerSkills: NonNullable<IMcpPlugin['registerSkills']>,
+  execCtx: PluginExecutionContext,
+): Promise<readonly SkillDefinition[]> {
+  const definitions = await registerSkills(execCtx);
+  const seenNames = new Set<string>();
+  const seenUris = new Set<string>();
+  for (const def of definitions) {
+    if (seenNames.has(def.name) || seenUris.has(def.uri)) {
+      throw new Error(`Duplicate skill definition: "${def.name}"`);
+    }
+    seenNames.add(def.name);
+    seenUris.add(def.uri);
+  }
+  return definitions;
+}
+
 async function dispatchJsonRpcMethod(
   method: string,
   id: JsonRpcId,
@@ -464,6 +550,8 @@ async function dispatchJsonRpcMethod(
   execCtx: PluginExecutionContext,
   sessionStore: McpSessionStore,
   serverMetadata: Readonly<Record<string, McpServerMetadataOverride>> | undefined,
+  skillsPageSize: number,
+  skillsCacheTtlMs: number,
 ): Promise<{
   readonly response: JsonRpcResponseObject;
   readonly createdSession?: McpSessionRecord;
@@ -490,6 +578,8 @@ async function dispatchJsonRpcMethod(
       ...(override?.icons !== undefined ? { icons: override.icons } : {}),
     };
 
+    const hasSkills = typeof plugin.registerSkills === 'function';
+
     return {
       createdSession,
       response: {
@@ -501,6 +591,9 @@ async function dispatchJsonRpcMethod(
             resources: { listChanged: false },
             tools: { listChanged: false },
             prompts: { listChanged: false },
+            ...(hasSkills
+              ? { extensions: { [MCP_SKILLS_EXTENSION_ID]: { directoryRead: false } } }
+              : {}),
           },
           serverInfo,
         },
@@ -540,6 +633,28 @@ async function dispatchJsonRpcMethod(
     }
     try {
       const uri = params['uri'];
+      if (uri.startsWith(SKILL_URI_SCHEME)) {
+        if (typeof plugin.registerSkills !== 'function') {
+          return { response: jsonRpcErrorResponse(id, -32002, 'Resource not found') };
+        }
+        const definitions = await loadValidatedSkills(plugin.registerSkills, execCtx);
+        for (const skill of definitions) {
+          for (const file of skill.files) {
+            if (buildSkillUri(skill.name, file.path) === uri) {
+              return {
+                response: {
+                  jsonrpc: '2.0',
+                  id,
+                  result: {
+                    contents: [{ uri, mimeType: file.mimeType, text: file.text }],
+                  },
+                },
+              };
+            }
+          }
+        }
+        return { response: jsonRpcErrorResponse(id, -32002, 'Resource not found') };
+      }
       const items = await plugin.registerResources(execCtx);
       const resource = items.find((item) => item.uri === uri);
       if (resource === undefined) {
@@ -641,6 +756,77 @@ async function dispatchJsonRpcMethod(
     }
   }
 
+  if (method === 'skills/list') {
+    if (typeof plugin.registerSkills !== 'function') {
+      return { response: jsonRpcErrorResponse(id, -32601, 'Method not found') };
+    }
+    if (params !== undefined && !isPlainObject(params)) {
+      return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
+    }
+    let offset = 0;
+    const rawCursor = isPlainObject(params) ? params['cursor'] : undefined;
+    if (rawCursor !== undefined) {
+      if (typeof rawCursor !== 'string') {
+        return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
+      }
+      const parsedOffset = parseSkillsCursorOffset(rawCursor);
+      if (parsedOffset === null) {
+        return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
+      }
+      offset = parsedOffset;
+    }
+    try {
+      const definitions = await loadValidatedSkills(plugin.registerSkills, execCtx);
+      const entries = definitions.map((def) => buildSkillEntry(def));
+      if (rawCursor !== undefined && offset >= entries.length) {
+        return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
+      }
+      const pageEntries = entries.slice(offset, offset + skillsPageSize);
+      const nextOffset = offset + skillsPageSize;
+      const nextCursor = nextOffset < entries.length ? encodeSkillsCursor(nextOffset) : undefined;
+      const cacheScope: SkillCacheScope = definitions.some((def) => def.cacheScope === 'private')
+        ? 'private'
+        : 'public';
+      const result: ListSkillsResult = {
+        skills: pageEntries,
+        ...(nextCursor !== undefined ? { nextCursor } : {}),
+        ttlMs: skillsCacheTtlMs,
+        cacheScope,
+      };
+      return { response: { jsonrpc: '2.0', id, result } };
+    } catch (err) {
+      return { response: jsonRpcErrorResponse(id, -32603, sanitizeErrorMessage(err)) };
+    }
+  }
+
+  if (method === 'skills/get') {
+    if (typeof plugin.registerSkills !== 'function') {
+      return { response: jsonRpcErrorResponse(id, -32601, 'Method not found') };
+    }
+    if (
+      !isPlainObject(params) ||
+      typeof params['uri'] !== 'string' ||
+      !isValidSkillEntryUri(params['uri'])
+    ) {
+      return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
+    }
+    try {
+      const definitions = await loadValidatedSkills(plugin.registerSkills, execCtx);
+      const matched = definitions.find((def) => def.uri === params['uri']);
+      if (matched === undefined) {
+        return { response: jsonRpcErrorResponse(id, -32602, 'Skill not found') };
+      }
+      const result: GetSkillResult = {
+        skill: buildSkillEntry(matched),
+        ttlMs: skillsCacheTtlMs,
+        cacheScope: matched.cacheScope ?? 'public',
+      };
+      return { response: { jsonrpc: '2.0', id, result } };
+    } catch (err) {
+      return { response: jsonRpcErrorResponse(id, -32603, sanitizeErrorMessage(err)) };
+    }
+  }
+
   return { response: jsonRpcErrorResponse(id, -32601, 'Method not found') };
 }
 
@@ -663,6 +849,10 @@ export function createStreamableHttpHandler(
   const resolveExecutionContext = options?.resolveExecutionContext ?? defaultExecutionContext;
   const maxBodyBytes = options?.maxBodyBytes ?? MCP_MAX_BODY_BYTES;
   const sseKeepaliveMs = options?.sseKeepaliveMs ?? DEFAULT_SSE_KEEPALIVE_MS;
+  const rawPageSize = options?.skillsPageSize ?? DEFAULT_SKILLS_PAGE_SIZE;
+  const skillsPageSize =
+    Number.isSafeInteger(rawPageSize) && rawPageSize >= 1 ? rawPageSize : DEFAULT_SKILLS_PAGE_SIZE;
+  const skillsCacheTtlMs = options?.skillsCacheTtlMs ?? DEFAULT_SKILLS_CACHE_TTL_MS;
 
   return async (dispatchCtx) => {
     const { request, slug } = dispatchCtx;
@@ -758,6 +948,8 @@ export function createStreamableHttpHandler(
             execCtx,
             sessionStore,
             options?.serverMetadata,
+            skillsPageSize,
+            skillsCacheTtlMs,
           );
           if (dispatched.createdSession !== undefined) {
             activeSession = dispatched.createdSession;

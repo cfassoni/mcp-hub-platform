@@ -1,3 +1,5 @@
+import type { SkillDefinition } from './skills.js';
+
 /** Supported marketplace classification categories for hub plugins. */
 export type PluginCategory = 'investments' | 'productivity' | 'utilities';
 
@@ -203,4 +205,5 @@ export interface IMcpPlugin {
   registerResources(ctx: PluginExecutionContext): Promise<readonly ResourceDefinition[]>;
   registerTools(ctx: PluginExecutionContext): Promise<readonly ToolDefinition[]>;
   registerPrompts(ctx: PluginExecutionContext): Promise<readonly PromptDefinition[]>;
+  registerSkills?(ctx: PluginExecutionContext): Promise<readonly SkillDefinition[]>;
 }

@@ -1,8 +1,10 @@
 /// <reference types="node" />
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createAesGcmCipher } from '@mcphub/core';
+import { MCP_SKILLS_EXTENSION_ID, createAesGcmCipher } from '@mcphub/core';
 import {
+  FIAINVEST_SKILL_NAMES,
   FIAINVEST_TOOL_NAMES,
   createFiaInvestPlugin,
   createUpstreamOriginGuard,
@@ -16,6 +18,8 @@ import {
   createApp,
   hashOpaqueToken,
   type CimdFetchFn,
+  type GetSkillResult,
+  type ListSkillsResult,
 } from '../src/index.js';
 
 const APP_BASE_URL = 'https://hub.example.com';
@@ -695,5 +699,176 @@ describe('TSK-06.3 Multi-Client Triad Homologation E2E (Claude CIMD + ChatGPT St
       access: accessJwtA,
       refresh: 'refresh-a',
     });
+  });
+
+  it('executes SEP-2640 skills flow (initialize -> skills/list -> skills/get -> resources/read) on FIA Invest with zero upstream fetches', async () => {
+    const storage = createSqliteStorageDriver({ filename: ':memory:' });
+    await storage.migrate();
+    activeStorages.push(storage);
+
+    const accessJwt = createJwtWithExp(2_000_000_000, 'acct-skills');
+    const upstreamFetch = vi.fn<FiaInvestFetchFn>(async (input, init) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+      );
+      if (url.pathname === '/api/auth/login/' && init?.method === 'POST') {
+        return jsonResponse({
+          access: accessJwt,
+          refresh: 'refresh-skills',
+          user: { id: 'acct-skills', email: 'skills@example.com' },
+        });
+      }
+      return jsonResponse({ detail: 'Unexpected upstream call' }, 500);
+    });
+
+    const plugin = createFiaInvestPlugin({
+      fetchFn: upstreamFetch,
+      originGuard: createUpstreamOriginGuard({
+        maxConcurrency: 1,
+        minDelayMs: 0,
+        maxDelayMs: 0,
+        sleep: () => Promise.resolve(),
+      }),
+    });
+
+    const app = createApp({
+      appBaseUrl: APP_BASE_URL,
+      storage,
+      encryptionMasterKey: MASTER_KEY,
+      plugins: [plugin],
+      streamableHttp: true,
+    });
+
+    // OAuth 2.1 login to obtain Bearer token
+    const authRes = await app.request(
+      buildAuthorizeUrl({
+        client_id: CHATGPT_CLIENT_ID,
+        redirect_uri: CHATGPT_REDIRECT,
+        state: 'skills_e2e_state',
+      }),
+    );
+    const csrfCookie = findSetCookie(authRes, 'mcphub_csrf');
+    const csrfToken = extractCsrfFromHtml(await authRes.text());
+    const loginPost = await app.request(`${APP_BASE_URL}/oauth/authorize/login`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        cookie: `mcphub_csrf=${csrfCookie.value}`,
+      },
+      body: new URLSearchParams({
+        csrf_token: csrfToken,
+        client_id: CHATGPT_CLIENT_ID,
+        redirect_uri: CHATGPT_REDIRECT,
+        response_type: 'code',
+        code_challenge: TEST_CHALLENGE,
+        code_challenge_method: 'S256',
+        resource: PLUGIN_RESOURCE,
+        scope: 'mcp',
+        state: 'skills_e2e_state',
+        email: 'skills@example.com',
+        password: 'senha-skills-123',
+      }).toString(),
+    });
+    const code = new URL(loginPost.headers.get('location')!).searchParams.get('code')!;
+    const bearerToken = await exchangeAuthCode(app, {
+      clientId: CHATGPT_CLIENT_ID,
+      redirectUri: CHATGPT_REDIRECT,
+      code,
+    });
+
+    const callsAfterLogin = upstreamFetch.mock.calls.length;
+    expect(callsAfterLogin).toBe(1);
+
+    // 1. initialize -> capabilities.extensions['io.modelcontextprotocol/skills']
+    const initRes = await mcpPost(app, bearerToken, {
+      jsonrpc: '2.0',
+      id: 'init-skills',
+      method: 'initialize',
+      params: {
+        protocolVersion: '2026-07-28',
+        capabilities: {},
+        clientInfo: { name: 'chatgpt', version: '1.0.0' },
+      },
+    });
+    expect(initRes.status).toBe(200);
+    const sessionId = initRes.headers.get(MCP_SESSION_ID_HEADER)!;
+    const initResult = initRes.json.result as unknown as {
+      readonly capabilities: {
+        readonly extensions?: Readonly<Record<string, unknown>>;
+      };
+    };
+    expect(initResult.capabilities.extensions).toEqual({
+      [MCP_SKILLS_EXTENSION_ID]: { directoryRead: false },
+    });
+
+    await mcpPost(
+      app,
+      bearerToken,
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      sessionId,
+    );
+
+    // 2. skills/list
+    const listRes = await mcpPost(
+      app,
+      bearerToken,
+      { jsonrpc: '2.0', id: 'skills-list', method: 'skills/list', params: {} },
+      sessionId,
+    );
+    expect(listRes.status).toBe(200);
+    const listResult = listRes.json.result as unknown as ListSkillsResult;
+    expect(listResult.cacheScope).toBe('public');
+    expect(listResult.skills.map((s) => s.frontmatter.name)).toEqual([...FIAINVEST_SKILL_NAMES]);
+
+    // 3. skills/get
+    const getRes = await mcpPost(
+      app,
+      bearerToken,
+      {
+        jsonrpc: '2.0',
+        id: 'skills-get',
+        method: 'skills/get',
+        params: { uri: 'skill://fiainvest-rotina-diaria/SKILL.md' },
+      },
+      sessionId,
+    );
+    expect(getRes.status).toBe(200);
+    const getResult = getRes.json.result as unknown as GetSkillResult;
+    expect(getResult.skill.uri).toBe('skill://fiainvest-rotina-diaria/SKILL.md');
+    const manifests = getResult.skill.resources;
+    expect(manifests.map((m) => m.uri)).toEqual([
+      'skill://fiainvest-rotina-diaria/SKILL.md',
+      'skill://fiainvest-rotina-diaria/references/mapa-ferramentas.md',
+    ]);
+
+    // 4. resources/read for SKILL.md and supporting reference
+    for (const targetUri of [
+      'skill://fiainvest-rotina-diaria/SKILL.md',
+      'skill://fiainvest-rotina-diaria/references/mapa-ferramentas.md',
+    ]) {
+      const manifest = manifests.find((m) => m.uri === targetUri)!;
+      const readRes = await mcpPost(
+        app,
+        bearerToken,
+        {
+          jsonrpc: '2.0',
+          id: `read-${targetUri}`,
+          method: 'resources/read',
+          params: { uri: targetUri },
+        },
+        sessionId,
+      );
+      expect(readRes.status).toBe(200);
+      const content = readRes.json.result?.contents?.[0];
+      expect(content?.uri).toBe(targetUri);
+      expect(content?.mimeType).toBe('text/markdown');
+      const text = content!.text!;
+      expect(new TextEncoder().encode(text).byteLength).toBe(manifest.size);
+      const digest = `sha256:${createHash('sha256').update(new TextEncoder().encode(text)).digest('hex')}`;
+      expect(digest).toBe(manifest.digest);
+    }
+
+    // Zero additional upstream HTTP fetches during initialize/skills/list/skills/get/resources/read
+    expect(upstreamFetch).toHaveBeenCalledTimes(callsAfterLogin);
   });
 });
