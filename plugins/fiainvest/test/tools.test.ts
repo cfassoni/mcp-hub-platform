@@ -253,6 +253,43 @@ describe('TSK-04.4 / TSK-04.13 14 Operational & Analytical Tools (plugins/fiainv
       '/api/plurii_ia/ranking_ia_sharpe/?idiv=1&market_maker=1&ibov=0&smll=0&code=VALE3&page=2&page_size=50',
     );
 
+    const rankingTool = getTool(tools, 'consultar_ranking_ia');
+    expect(rankingTool.inputSchema.properties?.status).toEqual({
+      type: 'string',
+      enum: ['MID_DAY', 'OPEN'],
+      description: expect.stringMatching(/MID_DAY.*OPEN/),
+    });
+    expect(rankingTool.inputSchema.properties?.status).not.toHaveProperty('default');
+    expect(rankingTool.inputSchema.properties?.date).toEqual({
+      type: 'string',
+      pattern: '^\\d{4}-\\d{2}-\\d{2}$',
+      description: expect.stringContaining('YYYY-MM-DD'),
+    });
+    expect(rankingTool.inputSchema.properties?.date).not.toHaveProperty('default');
+
+    const resRankOpen = await rankingTool.execute({ status: 'OPEN' });
+    expect(resRankOpen.isError).toBeUndefined();
+    expect(requested).toContain('/api/plurii_ia/ranking_ia_sharpe/?status=OPEN');
+
+    const resRankMidDate = await rankingTool.execute({
+      status: 'MID_DAY',
+      date: '2026-12-09',
+    });
+    expect(resRankMidDate.isError).toBeUndefined();
+    expect(requested).toContain('/api/plurii_ia/ranking_ia_sharpe/?status=MID_DAY&date=2026-12-09');
+
+    const resRankCombined = await rankingTool.execute({
+      ticker: 'VALE3',
+      status: 'OPEN',
+      date: '2026-12-09',
+      page: 1,
+      limite: 20,
+    });
+    expect(resRankCombined.isError).toBeUndefined();
+    expect(requested).toContain(
+      '/api/plurii_ia/ranking_ia_sharpe/?code=VALE3&status=OPEN&date=2026-12-09&page=1&page_size=20',
+    );
+
     // 7. consultar_exercicio_opcoes
     const resEx = await getTool(tools, 'consultar_exercicio_opcoes').execute({});
     expect(resEx.isError).toBeUndefined();
@@ -642,6 +679,10 @@ describe('TSK-04.4 / TSK-04.13 14 Operational & Analytical Tools (plugins/fiainv
       { tool: 'consultar_ranking_ia', args: { ticker: '' } },
       { tool: 'consultar_ranking_ia', args: { page: 0 } },
       { tool: 'consultar_ranking_ia', args: { limite: 101 } },
+      { tool: 'consultar_ranking_ia', args: { status: 'CLOSED' } },
+      { tool: 'consultar_ranking_ia', args: { status: 123 } },
+      { tool: 'consultar_ranking_ia', args: { date: '11-12-2026' } },
+      { tool: 'consultar_ranking_ia', args: { date: '2026/12/11' } },
       { tool: 'consultar_monitor_opcoes', args: {} },
       { tool: 'consultar_monitor_opcoes', args: { base_ticker: '  ' } },
       {

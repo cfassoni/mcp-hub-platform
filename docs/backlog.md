@@ -379,6 +379,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | **TSK-04.13** (#81) | `[FEAT-01]` Add `consultar_posicoes_carteira` Custody Tool | Complex | done | TSK-04.4 | Standalone spec `docs/architecture/fiainvest-posicoes-carteira.md` (PO approval gate) + 14th tool using `wallets/{id}/` + `hierarchical_positions/{id}/` (wallet mode) and `simplified_list` + `current_positions` + `account_open_options_positions` (account mode); 100% coverage. |
 | **TSK-04.14** (#92) | `[BUG-R2-01]` Remove Speculative `apenas_pendentes` Filter in `consultar_eventos_posicao` | Standard | done | TSK-04.11 | Remove `apenas_pendentes` & `status=pending` per PO Dossier #4 (Option A), document `is_applied` inspection in tool description, update `docs/architecture/fiainvest-tools.md` §3.10 & tests; 100% coverage. |
 | **TSK-04.15** (#112) | Remove `default: 1` from `page` in `consultar_posicoes_carteira` | Standard | done | TSK-04.13 | Remove `default: 1` on `page` in `consultar_posicoes_carteira.inputSchema` only, preserve strict `nome_carteira` vs `page`/`limite` mutual-exclusion validation, update `docs/architecture/fiainvest-posicoes-carteira.md` & tests; 100% coverage. |
+| **TSK-04.16** (#115) | Expose `status` and `date` Filters in `consultar_ranking_ia` | Standard | done | TSK-04.15 | Add optional pass-through `status` (`MID_DAY` \| `OPEN`) and `date` (`YYYY-MM-DD`) inputs to `consultar_ranking_ia` with `pt-BR` descriptions, live upstream probe verification, updated `docs/architecture/fiainvest-tools.md` §3.4, and 100% coverage. |
 
 ### Micro-Spec: `TSK-04.7` (#75) — Surface Sanitized Upstream `4xx` Error Bodies
 
@@ -441,6 +442,18 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
    - Other paginated tools (`consultar_notificacoes`, `consultar_ranking_ia`, `consultar_eventos_posicao`, `consultar_historico_operacoes`) keep `default: 1` from `PAGE_SCHEMA`; zero `/* v8 ignore */`.
 4. **Verification Criteria:**
    - Red test in `plugins/fiainvest/test/tools.test.ts` fails pre-fix; post-fix `npm run build`, `npm run gate` (100% V8 statement coverage), and `npm audit --audit-level=high` exit `0`.
+
+### Micro-Spec: `TSK-04.16` (#115) — Expose `status` and `date` Filters in `consultar_ranking_ia`
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* `consultar_ranking_ia` schema and query builder in `plugins/fiainvest/src/tools.ts`, `docs/architecture/fiainvest-tools.md` §3.4, and `plugins/fiainvest/test/tools.test.ts`.
+   - *Non-Scope:* `cluster`/`ibxx`/`codes` filters, synthetic default for `status` or `date`, client-side deduplication/reordering, or broader description alignment tracked in `#113`.
+2. **Input/Output Contract:**
+   - Optional `status` (`type: 'string'`, `enum: ['MID_DAY', 'OPEN']`) forwarded verbatim as `status`; optional `date` (`type: 'string'`, `pattern: '^\\d{4}-\\d{2}-\\d{2}$'`) forwarded verbatim as `date`. Omitting both keeps the upstream query unchanged.
+3. **Invariants & Failure Modes:**
+   - Invalid `status` values and non-`YYYY-MM-DD` `date` values fail local validation (`isError: true`) with zero upstream calls; zero `/* v8 ignore */`.
+4. **Verification Criteria:**
+   - Red tests first in `plugins/fiainvest/test/tools.test.ts`, live upstream probe confirmed on `GET /api/plurii_ia/ranking_ia_sharpe/`, `npm run build`, `npm run gate` (100% V8 statement coverage), and `npm audit --audit-level=high` exit `0`.
 
 ---
 

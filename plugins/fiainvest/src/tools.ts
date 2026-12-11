@@ -353,7 +353,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
     name: 'consultar_ranking_ia',
     title: 'Consultar Ranking IA (Sharpe)',
     description:
-      'Consulta o ranking preditivo Plurii IA (Sharpe) com filtros opcionais por índices (IDIV, IBOV, SMLL), market maker ou ticker.',
+      'Consulta o ranking preditivo Plurii IA (Sharpe) com filtros opcionais por índices (IDIV, IBOV, SMLL), market maker, ticker, período de cálculo (status) ou data.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -378,6 +378,18 @@ const TOOL_SPECS: readonly ToolSpec[] = [
           minLength: 1,
           description: 'Filtrar por código do ativo (ex.: PETR4).',
         },
+        status: {
+          type: 'string',
+          enum: ['MID_DAY', 'OPEN'],
+          description:
+            'Período de cálculo do ranking: "MID_DAY" (meio do dia) ou "OPEN" (fechamento, cálculo mais recente para uma data). Se omitido, usa o comportamento padrão da API.',
+        },
+        date: {
+          type: 'string',
+          pattern: '^\\d{4}-\\d{2}-\\d{2}$',
+          description:
+            'Data de referência do ranking no formato YYYY-MM-DD (ex.: 2026-12-09). Se omitida, usa a data padrão da API.',
+        },
         page: PAGE_SCHEMA,
         limite: LIMITE_SCHEMA,
       },
@@ -394,6 +406,8 @@ const TOOL_SPECS: readonly ToolSpec[] = [
         ...(args.ibov !== undefined ? { ibov: (args.ibov as boolean) ? 1 : 0 } : {}),
         ...(args.smll !== undefined ? { smll: (args.smll as boolean) ? 1 : 0 } : {}),
         ...(ticker !== undefined ? { code: ticker } : {}),
+        ...(args.status !== undefined ? { status: args.status as string } : {}),
+        ...(args.date !== undefined ? { date: args.date as string } : {}),
         ...(args.page !== undefined ? { page: args.page as number } : {}),
         ...(args.limite !== undefined ? { page_size: args.limite as number } : {}),
       };

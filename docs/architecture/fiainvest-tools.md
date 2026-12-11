@@ -158,18 +158,20 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
 ### 3.4 `consultar_ranking_ia`
 
 - **Title (`pt-BR`):** `Consultar Ranking IA (Sharpe)`
-- **Description (`pt-BR`):** `Consulta o ranking preditivo Plurii IA (Sharpe) com filtros opcionais por índices (IDIV, IBOV, SMLL), market maker ou ticker.`
+- **Description (`pt-BR`):** `Consulta o ranking preditivo Plurii IA (Sharpe) com filtros opcionais por índices (IDIV, IBOV, SMLL), market maker, ticker, período de cálculo (status) ou data.`
 - **`inputSchema`:**
   - `idiv` (`boolean`, optional): `Filtrar ativos pertencentes ao índice IDIV.`
   - `market_maker` (`boolean`, optional): `Filtrar ativos com formador de mercado (market maker) em opções.`
   - `ibov` (`boolean`, optional): `Filtrar ativos pertencentes ao índice IBOV.`
   - `smll` (`boolean`, optional): `Filtrar ativos pertencentes ao índice SMLL.`
   - `ticker` (`string`, optional, `minLength: 1`): `Filtrar por código do ativo (ex.: PETR4).`
+  - `status` (`string`, optional, `enum: ['MID_DAY', 'OPEN']`): `Período de cálculo do ranking: "MID_DAY" (meio do dia) ou "OPEN" (fechamento, cálculo mais recente para uma data). Se omitido, usa o comportamento padrão da API.`
+  - `date` (`string`, optional, `pattern: '^\\d{4}-\\d{2}-\\d{2}$'`): `Data de referência do ranking no formato YYYY-MM-DD (ex.: 2026-12-09). Se omitida, usa a data padrão da API.`
   - `page` (`integer`, optional, `minimum: 1`, default `1`): `Número da página para resultados paginados (inicia em 1).`
   - `limite` (`integer`, optional, `minimum: 1`, `maximum: 100`): `Quantidade máxima de itens retornados por página (1 a 100).`
   - `required`: `[]`
 - **Execution Flow:**
-  1. Build query including only defined filters: serialize boolean `idiv`, `market_maker`, `ibov`, `smll` to `1` / `0`, map trimmed `ticker` to `code`, forward `page`, and map `limite` to `page_size`.
+  1. Build query including only defined filters: serialize boolean `idiv`, `market_maker`, `ibov`, `smll` to `1` / `0`, map trimmed `ticker` to `code`, pass through `status` (`MID_DAY` | `OPEN`) and `date` (`YYYY-MM-DD`) verbatim (confirmed via live upstream probe on 2026-12-11), forward `page`, and map `limite` to `page_size`.
   2. `const data = await client.get('/api/plurii_ia/ranking_ia_sharpe/', query, signal);`
   3. Return pass-through `ToolResult`.
 
