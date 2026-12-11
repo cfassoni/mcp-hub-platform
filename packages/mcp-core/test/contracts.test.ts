@@ -33,6 +33,7 @@ import type {
   PromptResult,
   PromptRole,
   ResourceContent,
+  SkillDefinition,
   ResourceDefinition,
   RotateRefreshTokenInput,
   RotateRefreshTokenResult,
@@ -309,6 +310,7 @@ describe('plugin contracts', () => {
       registerResources(ctx: PluginExecutionContext): Promise<readonly ResourceDefinition[]>;
       registerTools(ctx: PluginExecutionContext): Promise<readonly ToolDefinition[]>;
       registerPrompts(ctx: PluginExecutionContext): Promise<readonly PromptDefinition[]>;
+      registerSkills?(ctx: PluginExecutionContext): Promise<readonly SkillDefinition[]>;
     }>();
 
     // Synthetic dummy plugin implementation verifying structural construction

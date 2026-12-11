@@ -70,5 +70,8 @@ export type { FiaInvestToolName } from './tools.js';
 export { FIAINVEST_PROMPT_NAMES, createFiaInvestPrompts } from './prompts.js';
 export type { FiaInvestPromptName } from './prompts.js';
 
+export { FIAINVEST_SKILL_NAMES, createFiaInvestSkills } from './skills.js';
+export type { FiaInvestSkillName } from './skills.js';
+
 export { DEFAULT_MAX_TENANTS, FIAINVEST_PLUGIN_METADATA, createFiaInvestPlugin } from './plugin.js';
 export type { FiaInvestPluginOptions } from './plugin.js';

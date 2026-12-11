@@ -94,3 +94,34 @@ export type {
   IAesGcmCipher,
   MasterKeyInput,
 } from './crypto/aes-gcm.js';
+
+export type {
+  CreateStaticSkillInput,
+  SkillCacheScope,
+  SkillDefinition,
+  SkillEntry,
+  SkillFileDefinition,
+  SkillFrontmatter,
+  SkillResourceManifest,
+} from './contracts/skills.js';
+
+export {
+  DEFAULT_SKILLS_CACHE_TTL_MS,
+  MCP_SKILLS_EXTENSION_ID,
+  SKILL_COMPATIBILITY_MAX_LENGTH,
+  SKILL_DESCRIPTION_MAX_LENGTH,
+  SKILL_DIGEST_REGEX,
+  SKILL_ENTRY_FILENAME,
+  SKILL_NAME_MAX_LENGTH,
+  SKILL_NAME_REGEX,
+  SKILL_URI_SCHEME,
+  assertValidSkillName,
+  assertValidSkillRelativePath,
+  buildSkillEntry,
+  buildSkillUri,
+  computeSha256Digest,
+  createStaticSkillDefinition,
+  isValidSkillName,
+  isValidSkillRelativePath,
+  renderSkillMarkdown,
+} from './skills/skill-helpers.js';

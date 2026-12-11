@@ -414,6 +414,8 @@ export {
   DEFAULT_MCP_MAX_SESSIONS,
   DEFAULT_MCP_PROTOCOL_VERSION,
   DEFAULT_MCP_SESSION_TTL_MS,
+  DEFAULT_SKILLS_CACHE_TTL_MS,
+  DEFAULT_SKILLS_PAGE_SIZE,
   DEFAULT_SSE_KEEPALIVE_MS,
   MCP_MAX_BODY_BYTES,
   MCP_PROTOCOL_VERSION_HEADER,
@@ -423,6 +425,8 @@ export {
   createStreamableHttpHandler,
 } from './mcp/streamable-http.js';
 export type {
+  GetSkillResult,
+  ListSkillsResult,
   McpProtocolVersion,
   McpServerIcon,
   McpServerMetadataOverride,

@@ -19,6 +19,7 @@ import {
 import { createFiaInvestDiscovery, type FiaInvestDiscovery } from './discovery.js';
 import { createFiaInvestPrompts } from './prompts.js';
 import { createFiaInvestResources } from './resources.js';
+import { createFiaInvestSkills } from './skills.js';
 import { createFiaInvestTools } from './tools.js';
 import {
   createTenantAuthCircuitBreaker,
@@ -304,5 +305,6 @@ export function createFiaInvestPlugin(options: FiaInvestPluginOptions = {}): IMc
       return Promise.resolve(createFiaInvestTools(runtime.client, runtime.discovery, ctx.signal));
     },
     registerPrompts: () => Promise.resolve(createFiaInvestPrompts()),
+    registerSkills: () => createFiaInvestSkills(),
   };
 }
