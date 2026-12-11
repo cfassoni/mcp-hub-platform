@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import process from 'node:process';
 import { Readable } from 'node:stream';
 import type { IMcpPlugin } from '@mcphub/core';
-import { createFiaInvestPlugin } from '@mcphub/plugin-fiainvest';
+import { createFiaInvestPlugin, type UpstreamTelemetryEvent } from '@mcphub/plugin-fiainvest';
 import { createSqliteStorageDriver, type SqliteStorageDriver } from '@mcphub/storage-sqlite';
 import type { Hono } from 'hono';
 import {
@@ -148,6 +148,50 @@ export async function writeNodeResponse(
   }
 }
 
+/** Structured zero-secret log event emitted for plugin upstream telemetry. */
+export interface UpstreamTelemetryLogEvent {
+  readonly ts: string;
+  readonly level: 'warn';
+  readonly event: 'upstream_telemetry';
+  readonly slug: string;
+  readonly telemetry_type: UpstreamTelemetryEvent['type'];
+  readonly endpoint_path: string;
+  readonly status?: number;
+  readonly cooldown_seconds?: number;
+  readonly active_count?: number;
+  readonly queue_depth?: number;
+  readonly duration_ms?: number;
+}
+
+/**
+ * Formats plugin {@link UpstreamTelemetryEvent} notifications as structured
+ * zero-secret JSON logs for the Node.js gateway server.
+ */
+export function createUpstreamTelemetryLogger(
+  slug: string,
+  sink: (entry: UpstreamTelemetryLogEvent) => void = (entry) => {
+    console.warn(JSON.stringify(entry));
+  },
+): (event: UpstreamTelemetryEvent) => void {
+  return (telemetry) => {
+    sink({
+      ts: new Date(telemetry.timestampMs).toISOString(),
+      level: 'warn',
+      event: 'upstream_telemetry',
+      slug,
+      telemetry_type: telemetry.type,
+      endpoint_path: telemetry.endpointPath.replace(/[?#].*$/, ''),
+      ...(telemetry.status !== undefined ? { status: telemetry.status } : {}),
+      ...(telemetry.cooldownSeconds !== undefined
+        ? { cooldown_seconds: telemetry.cooldownSeconds }
+        : {}),
+      ...(telemetry.activeCount !== undefined ? { active_count: telemetry.activeCount } : {}),
+      ...(telemetry.queueDepth !== undefined ? { queue_depth: telemetry.queueDepth } : {}),
+      ...(telemetry.durationMs !== undefined ? { duration_ms: telemetry.durationMs } : {}),
+    });
+  };
+}
+
 /**
  * Validates gateway configuration, initializes `SqliteStorageDriver` WAL migrations,
  * and binds the Node.js 26 HTTP server adapter for `@mcphub/gateway`.
@@ -161,7 +205,11 @@ export async function createNodeGatewayServer(
   try {
     await storage.migrate();
     const cimdFetch = options?.cimdFetch ?? createNodeSsrfFetch();
-    const plugins = options?.plugins ?? [createFiaInvestPlugin()];
+    const plugins = options?.plugins ?? [
+      createFiaInvestPlugin({
+        onTelemetry: createUpstreamTelemetryLogger('fiainvest'),
+      }),
+    ];
     const app = (options?.createGatewayApp ?? createApp)({
       config,
       storage,

@@ -3,6 +3,7 @@ import {
   MCP_SKILLS_EXTENSION_ID,
   SKILL_ENTRY_FILENAME,
   SKILL_URI_SCHEME,
+  UpstreamClientError,
   buildSkillEntry,
   buildSkillUri,
   isValidSkillName,
@@ -104,6 +105,22 @@ export interface GetSkillResult {
   readonly cacheScope: SkillCacheScope;
 }
 
+/** Zero-secret structured log event emitted for each `tools/call` dispatch. */
+export interface McpToolCallLogEvent {
+  readonly ts: string;
+  readonly level: 'info' | 'warn';
+  readonly event: 'tool_call';
+  readonly slug: string;
+  readonly tool: string;
+  readonly duration_ms: number;
+  readonly isError: boolean;
+  readonly upstream_status?: number;
+  readonly upstream_path?: string;
+}
+
+/** Sink receiving structured `tool_call` log events. */
+export type McpToolCallLogger = (entry: McpToolCallLogEvent) => void;
+
 /** Configuration options for `createStreamableHttpHandler`. */
 export interface StreamableHttpOptions {
   readonly sessionStore?: McpSessionStore;
@@ -114,6 +131,8 @@ export interface StreamableHttpOptions {
   readonly sseKeepaliveMs?: number;
   readonly skillsPageSize?: number;
   readonly skillsCacheTtlMs?: number;
+  readonly onToolCall?: McpToolCallLogger;
+  readonly now?: () => number;
 }
 
 type JsonRpcId = string | number | null;
@@ -464,17 +483,40 @@ function extractValidId(item: Record<string, unknown>): JsonRpcId {
   return typeof id === 'string' || typeof id === 'number' || id === null ? id : null;
 }
 
+function defaultToolCallLogger(entry: McpToolCallLogEvent): void {
+  const serialized = JSON.stringify(entry);
+  if (entry.level === 'warn') {
+    console.warn(serialized);
+    return;
+  }
+  console.info(serialized);
+}
+
+function extractSafeEndpointPath(rawEndpoint: string): string {
+  const sanitized = sanitizeUpstreamText(rawEndpoint).trim();
+  if (URL.canParse(sanitized)) {
+    return new URL(sanitized).pathname;
+  }
+  return sanitized.replace(/[?#].*$/, '');
+}
+
 async function executeToolSafely(
   tool: { execute(args: Readonly<Record<string, unknown>>): Promise<ToolResult> },
   args: Readonly<Record<string, unknown>>,
-): Promise<ToolResult> {
+): Promise<{
+  readonly result: ToolResult;
+  readonly upstreamError?: UpstreamClientError;
+}> {
   try {
-    return await tool.execute(args);
+    return { result: await tool.execute(args) };
   } catch (err) {
     const text = err instanceof Error ? sanitizeUpstreamText(err.message) : 'Tool execution failed';
     return {
-      content: [{ type: 'text', text }],
-      isError: true,
+      result: {
+        content: [{ type: 'text', text }],
+        isError: true,
+      },
+      ...(err instanceof UpstreamClientError ? { upstreamError: err } : {}),
     };
   }
 }
@@ -552,6 +594,8 @@ async function dispatchJsonRpcMethod(
   serverMetadata: Readonly<Record<string, McpServerMetadataOverride>> | undefined,
   skillsPageSize: number,
   skillsCacheTtlMs: number,
+  onToolCall: McpToolCallLogger,
+  now: () => number,
 ): Promise<{
   readonly response: JsonRpcResponseObject;
   readonly createdSession?: McpSessionRecord;
@@ -699,15 +743,38 @@ async function dispatchJsonRpcMethod(
     ) {
       return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
     }
+    const toolName = params['name'];
+    const startedAtMs = now();
+    const emitToolCall = (isError: boolean, upstreamError?: UpstreamClientError): void => {
+      const finishedAtMs = now();
+      onToolCall({
+        ts: new Date(finishedAtMs).toISOString(),
+        level: isError ? 'warn' : 'info',
+        event: 'tool_call',
+        slug,
+        tool: toolName,
+        duration_ms: Math.max(0, finishedAtMs - startedAtMs),
+        isError,
+        ...(upstreamError !== undefined
+          ? {
+              upstream_status: upstreamError.status,
+              upstream_path: extractSafeEndpointPath(upstreamError.upstreamEndpoint),
+            }
+          : {}),
+      });
+    };
+
     try {
       const items = await plugin.registerTools(execCtx);
-      const tool = items.find((item) => item.name === params['name']);
+      const tool = items.find((item) => item.name === toolName);
       if (tool === undefined) {
         return { response: jsonRpcErrorResponse(id, -32602, 'Invalid params') };
       }
-      const result = await executeToolSafely(tool, params['arguments'] ?? {});
+      const { result, upstreamError } = await executeToolSafely(tool, params['arguments'] ?? {});
+      emitToolCall(result.isError === true, upstreamError);
       return { response: { jsonrpc: '2.0', id, result } };
     } catch (err) {
+      emitToolCall(true, err instanceof UpstreamClientError ? err : undefined);
       return { response: jsonRpcErrorResponse(id, -32603, sanitizeErrorMessage(err)) };
     }
   }
@@ -853,6 +920,8 @@ export function createStreamableHttpHandler(
   const skillsPageSize =
     Number.isSafeInteger(rawPageSize) && rawPageSize >= 1 ? rawPageSize : DEFAULT_SKILLS_PAGE_SIZE;
   const skillsCacheTtlMs = options?.skillsCacheTtlMs ?? DEFAULT_SKILLS_CACHE_TTL_MS;
+  const onToolCall = options?.onToolCall ?? defaultToolCallLogger;
+  const now = options?.now ?? (() => Date.now());
 
   return async (dispatchCtx) => {
     const { request, slug } = dispatchCtx;
@@ -950,6 +1019,8 @@ export function createStreamableHttpHandler(
             options?.serverMetadata,
             skillsPageSize,
             skillsCacheTtlMs,
+            onToolCall,
+            now,
           );
           if (dispatched.createdSession !== undefined) {
             activeSession = dispatched.createdSession;
