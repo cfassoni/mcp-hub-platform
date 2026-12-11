@@ -102,6 +102,54 @@ describe('TSK-04.4 / TSK-04.13 14 Operational & Analytical Tools (plugins/fiainv
     }
   });
 
+  it('aligns pt-BR descriptions with upstream scope and pagination guidance (TSK-04.17 / #113)', () => {
+    const { client, discovery } = createHarness(() => jsonResponse({}));
+    const tools = createFiaInvestTools(client, discovery);
+
+    const actions = getTool(tools, 'obter_acoes_a_realizar');
+    expect(actions.description).not.toContain('aportes, vendas, travas ou ajustes');
+    expect(actions.description).toContain('Ações a serem executadas');
+    expect(actions.description).toContain('consultar_sugestoes_aporte');
+    expect(actions.description).toContain('consultar_alocacao_carteiras');
+
+    const notifications = getTool(tools, 'consultar_notificacoes');
+    expect(notifications.description).not.toContain('80%');
+    expect(notifications.description).toContain('servidor');
+
+    const ranking = getTool(tools, 'consultar_ranking_ia');
+    expect(ranking.description).toContain('MID_DAY');
+    expect(ranking.description).toContain('OPEN');
+    expect(ranking.description).toContain('status');
+    expect(ranking.description).toContain('date');
+    expect(ranking.description).toContain('mais recente');
+
+    const pnl = getTool(tools, 'consultar_pnl_e_renda');
+    expect(pnl.description).toContain('account_monthly_income');
+    expect(pnl.description).toContain('anual');
+    expect(pnl.description).toContain('pnl_chart_data');
+    expect(pnl.description).toContain('renda');
+    expect(pnl.inputSchema.properties?.granularidade?.description).toContain(
+      'account_monthly_income',
+    );
+    expect(pnl.inputSchema.properties?.meses?.description).toContain('exclusivamente');
+    expect(pnl.inputSchema.properties?.meses?.description).toContain('pnl_chart_data');
+
+    const paginatedTools: readonly FiaInvestToolName[] = [
+      'consultar_notificacoes',
+      'consultar_ranking_ia',
+      'consultar_eventos_posicao',
+      'consultar_historico_operacoes',
+      'consultar_pnl_e_renda',
+      'consultar_posicoes_carteira',
+    ];
+    for (const toolName of paginatedTools) {
+      const pageDesc = getTool(tools, toolName).inputSchema.properties?.page?.description ?? '';
+      expect(pageDesc).toContain('next');
+      expect(pageDesc).toContain('null');
+      expect(pageDesc).toContain('nunca acesse diretamente a URL do campo next');
+    }
+  });
+
   it('executes wallet-scoped tools with dynamic wallet resolution and pass-through fidelity', async () => {
     const simplifiedList = loadFixture('simplified-list.json');
     const walletActions = loadFixture('wallet-actions.json');
@@ -968,7 +1016,7 @@ describe('TSK-04.13 consultar_posicoes_carteira Custody Tool', () => {
           type: 'integer',
           minimum: 1,
           description:
-            'Número da página para posições atuais em custódia no modo consolidado (inicia em 1; não usar com nome_carteira).',
+            'Número da página para posições atuais em custódia no modo consolidado (inicia em 1; não usar com nome_carteira). Interrompa a paginação quando next for null; avance incrementando o argumento page e nunca acesse diretamente a URL do campo next.',
         },
         limite: {
           type: 'integer',

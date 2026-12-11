@@ -380,6 +380,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | **TSK-04.14** (#92) | `[BUG-R2-01]` Remove Speculative `apenas_pendentes` Filter in `consultar_eventos_posicao` | Standard | done | TSK-04.11 | Remove `apenas_pendentes` & `status=pending` per PO Dossier #4 (Option A), document `is_applied` inspection in tool description, update `docs/architecture/fiainvest-tools.md` §3.10 & tests; 100% coverage. |
 | **TSK-04.15** (#112) | Remove `default: 1` from `page` in `consultar_posicoes_carteira` | Standard | done | TSK-04.13 | Remove `default: 1` on `page` in `consultar_posicoes_carteira.inputSchema` only, preserve strict `nome_carteira` vs `page`/`limite` mutual-exclusion validation, update `docs/architecture/fiainvest-posicoes-carteira.md` & tests; 100% coverage. |
 | **TSK-04.16** (#115) | Expose `status` and `date` Filters in `consultar_ranking_ia` | Standard | done | TSK-04.15 | Add optional pass-through `status` (`MID_DAY` \| `OPEN`) and `date` (`YYYY-MM-DD`) inputs to `consultar_ranking_ia` with `pt-BR` descriptions, live upstream probe verification, updated `docs/architecture/fiainvest-tools.md` §3.4, and 100% coverage. |
+| **TSK-04.17** (#113) | Align FIA Invest Tool Descriptions with Upstream Scope & Pagination | Standard | done | TSK-04.16 | Reword `pt-BR` descriptions for `obter_acoes_a_realizar`, `consultar_notificacoes`, `consultar_ranking_ia`, `consultar_pnl_e_renda`, and pagination guidance across all 6 paginated tools without altering request params or response payloads; update architecture docs & tests; 100% coverage. |
 
 ### Micro-Spec: `TSK-04.7` (#75) — Surface Sanitized Upstream `4xx` Error Bodies
 
@@ -454,6 +455,18 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
    - Invalid `status` values and non-`YYYY-MM-DD` `date` values fail local validation (`isError: true`) with zero upstream calls; zero `/* v8 ignore */`.
 4. **Verification Criteria:**
    - Red tests first in `plugins/fiainvest/test/tools.test.ts`, live upstream probe confirmed on `GET /api/plurii_ia/ranking_ia_sharpe/`, `npm run build`, `npm run gate` (100% V8 statement coverage), and `npm audit --audit-level=high` exit `0`.
+
+### Micro-Spec: `TSK-04.17` (#113) — Align Tool Descriptions with Upstream Scope & Pagination
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* `pt-BR` tool and `page`/filter descriptions in `plugins/fiainvest/src/tools.ts`, `docs/architecture/fiainvest-tools.md`, `docs/architecture/fiainvest-posicoes-carteira.md`, and `plugins/fiainvest/test/tools.test.ts`.
+   - *Non-Scope:* Request parameter names/types/defaults, response payload transformations, rewriting DRF `next` URLs, or swallowing upstream `404`.
+2. **Input/Output Contract:**
+   - `obter_acoes_a_realizar` describes the per-ticker `"Ações a serem executadas"` list and points to `consultar_sugestoes_aporte` / `consultar_alocacao_carteiras`; `consultar_notificacoes` drops hardcoded `>= 80%`; `consultar_ranking_ia` documents `MID_DAY` vs `OPEN` per `date`; `consultar_pnl_e_renda` clarifies `meses` applies only to `pnl_chart_data` and `anual` `renda` maps to `account_monthly_income`; all 6 paginated tools' `page` descriptions instruct stopping at `next === null` and never dereferencing `next`.
+3. **Invariants & Failure Modes:**
+   - Zero request/response behavioral changes; zero `/* v8 ignore */`.
+4. **Verification Criteria:**
+   - Red description tests first in `plugins/fiainvest/test/tools.test.ts`; `npm run build`, `npm run gate` (100% V8 statement coverage), and `npm audit --audit-level=high` exit `0`.
 
 ---
 
