@@ -66,11 +66,14 @@ const EXPIRATION_DATE_SCHEMA: JsonSchema = {
     'Data de vencimento no formato YYYY-MM-DD. Se omitida, resolve automaticamente o próximo vencimento oficial na B3.',
 };
 
+const PAGINATION_GUIDANCE =
+  'Interrompa a paginação quando next for null; avance incrementando o argumento page e nunca acesse diretamente a URL do campo next.';
+
 const PAGE_SCHEMA: JsonSchema = {
   type: 'integer',
   minimum: 1,
   default: 1,
-  description: 'Número da página para resultados paginados (inicia em 1).',
+  description: `Número da página para resultados paginados (inicia em 1). ${PAGINATION_GUIDANCE}`,
 };
 
 const LIMITE_SCHEMA: JsonSchema = {
@@ -269,7 +272,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
     name: 'obter_acoes_a_realizar',
     title: 'Obter Ações a Realizar na Carteira',
     description:
-      'Lista as ações recomendadas e pendências operacionais de uma carteira FIA Invest (aportes, vendas, travas ou ajustes).',
+      'Lista as ações pendentes geradas pela plataforma por ativo no painel "Ações a serem executadas" de uma carteira FIA Invest (ticker + description; lista vazia é comportamento esperado quando não há pendências). Para sugestões de compra ou desvios de alocação, use consultar_sugestoes_aporte e consultar_alocacao_carteiras.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -293,7 +296,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
     name: 'consultar_notificacoes',
     title: 'Consultar Notificações e Alertas',
     description:
-      'Consulta notificações e alertas da conta FIA Invest (delta hedge, percentil >= 80%, vencimentos de opções).',
+      'Consulta notificações e alertas gerados pela plataforma FIA Invest (como delta hedge, alertas de percentil e vencimentos de opções; limiares e textos são definidos pelo servidor).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -353,7 +356,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
     name: 'consultar_ranking_ia',
     title: 'Consultar Ranking IA (Sharpe)',
     description:
-      'Consulta o ranking preditivo Plurii IA (Sharpe) com filtros opcionais por índices (IDIV, IBOV, SMLL), market maker, ticker, período de cálculo (status) ou data.',
+      'Consulta o ranking preditivo Plurii IA (Sharpe) com filtros opcionais por índices (IDIV, IBOV, SMLL), market maker, ticker, período de cálculo (status) ou data (date). O endpoint publica dois períodos por data de referência — MID_DAY (meio do dia) e OPEN (fechamento, cálculo mais recente para a data) — portanto cada ativo pode aparecer uma vez por status quando status/date são omitidos.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -507,7 +510,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
     name: 'consultar_pnl_e_renda',
     title: 'Consultar PnL e Renda da Conta',
     description:
-      'Consulta lucros/perdas (PnL) e geração de renda da conta na granularidade e janela de meses especificadas.',
+      'Consulta lucros/perdas (PnL) e geração de renda da conta. O parâmetro meses filtra apenas o resumo de PnL (granularidade "resumo", pnl_chart_data); renda retorna o histórico completo sem filtro por meses, e em granularidade "anual" o bloco renda corresponde a account_monthly_income (registros mensais).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -522,20 +525,20 @@ const TOOL_SPECS: readonly ToolSpec[] = [
           enum: ['resumo', 'diario', 'mensal', 'anual'],
           default: 'resumo',
           description:
-            "Granularidade da série: 'resumo', 'diario' (renda retorna account_proportional_income em % mensal), 'mensal' ou 'anual'.",
+            "Granularidade da série: 'resumo', 'diario' (renda retorna account_proportional_income em % mensal), 'mensal' ou 'anual' (renda retorna account_monthly_income em registros mensais).",
         },
         meses: {
           type: 'integer',
           minimum: 1,
           maximum: 120,
           default: 6,
-          description: 'Janela de histórico em meses aplicada ao resumo de PnL (pnl_chart_data).',
+          description:
+            'Janela de histórico em meses aplicada exclusivamente ao resumo de PnL (granularidade "resumo", pnl_chart_data); não filtra renda nem tabelas paginadas.',
         },
         page: {
           type: 'integer',
           minimum: 1,
-          description:
-            'Número da página para tabelas paginadas (account_daily, account_monthly, account_yearly e renda).',
+          description: `Número da página para tabelas paginadas (account_daily, account_monthly, account_yearly e renda). ${PAGINATION_GUIDANCE}`,
         },
       },
       required: [],
@@ -805,8 +808,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
         page: {
           type: 'integer',
           minimum: 1,
-          description:
-            'Número da página para posições atuais em custódia no modo consolidado (inicia em 1; não usar com nome_carteira).',
+          description: `Número da página para posições atuais em custódia no modo consolidado (inicia em 1; não usar com nome_carteira). ${PAGINATION_GUIDANCE}`,
         },
         limite: {
           ...LIMITE_SCHEMA,

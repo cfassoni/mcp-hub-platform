@@ -119,7 +119,7 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
 ### 3.1 `obter_acoes_a_realizar`
 
 - **Title (`pt-BR`):** `Obter Ações a Realizar na Carteira`
-- **Description (`pt-BR`):** `Lista as ações recomendadas e pendências operacionais de uma carteira FIA Invest (aportes, vendas, travas ou ajustes).`
+- **Description (`pt-BR`):** `Lista as ações pendentes geradas pela plataforma por ativo no painel "Ações a serem executadas" de uma carteira FIA Invest (ticker + description; lista vazia é comportamento esperado quando não há pendências). Para sugestões de compra ou desvios de alocação, use consultar_sugestoes_aporte e consultar_alocacao_carteiras.`
 - **`inputSchema`:**
   - `nome_carteira` (`string`, optional): `Nome, código ou ID da carteira ativa. Se omitido, utiliza a primeira carteira ativa encontrada.`
   - `required`: `[]`
@@ -131,11 +131,11 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
 ### 3.2 `consultar_notificacoes`
 
 - **Title (`pt-BR`):** `Consultar Notificações e Alertas`
-- **Description (`pt-BR`):** `Consulta notificações e alertas da conta FIA Invest (delta hedge, percentil >= 80%, vencimentos de opções).`
+- **Description (`pt-BR`):** `Consulta notificações e alertas gerados pela plataforma FIA Invest (como delta hedge, alertas de percentil e vencimentos de opções; limiares e textos são definidos pelo servidor).`
 - **`inputSchema`:**
   - `apenas_nao_lidas` (`boolean`, optional, default `true`): `Quando verdadeiro, retorna apenas notificações não lidas.`
   - `limite` (`integer`, optional, `minimum: 1`, `maximum: 100`, default `10`): `Quantidade máxima de notificações retornadas por página.`
-  - `page` (`integer`, optional, `minimum: 1`, default `1`): `Número da página para resultados paginados (inicia em 1).`
+  - `page` (`integer`, optional, `minimum: 1`, default `1`): `Número da página para resultados paginados (inicia em 1). Interrompa a paginação quando next for null; avance incrementando o argumento page e nunca acesse diretamente a URL do campo next.`
   - `required`: `[]`
 - **Execution Flow:**
   1. Resolve `apenasNaoLidas = args.apenas_nao_lidas ?? true` and `limite = args.limite ?? 10`.
@@ -158,7 +158,7 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
 ### 3.4 `consultar_ranking_ia`
 
 - **Title (`pt-BR`):** `Consultar Ranking IA (Sharpe)`
-- **Description (`pt-BR`):** `Consulta o ranking preditivo Plurii IA (Sharpe) com filtros opcionais por índices (IDIV, IBOV, SMLL), market maker, ticker, período de cálculo (status) ou data.`
+- **Description (`pt-BR`):** `Consulta o ranking preditivo Plurii IA (Sharpe) com filtros opcionais por índices (IDIV, IBOV, SMLL), market maker, ticker, período de cálculo (status) ou data (date). O endpoint publica dois períodos por data de referência — MID_DAY (meio do dia) e OPEN (fechamento, cálculo mais recente para a data) — portanto cada ativo pode aparecer uma vez por status quando status/date são omitidos.`
 - **`inputSchema`:**
   - `idiv` (`boolean`, optional): `Filtrar ativos pertencentes ao índice IDIV.`
   - `market_maker` (`boolean`, optional): `Filtrar ativos com formador de mercado (market maker) em opções.`
@@ -167,7 +167,7 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
   - `ticker` (`string`, optional, `minLength: 1`): `Filtrar por código do ativo (ex.: PETR4).`
   - `status` (`string`, optional, `enum: ['MID_DAY', 'OPEN']`): `Período de cálculo do ranking: "MID_DAY" (meio do dia) ou "OPEN" (fechamento, cálculo mais recente para uma data). Se omitido, usa o comportamento padrão da API.`
   - `date` (`string`, optional, `pattern: '^\\d{4}-\\d{2}-\\d{2}$'`): `Data de referência do ranking no formato YYYY-MM-DD (ex.: 2026-12-09). Se omitida, usa a data padrão da API.`
-  - `page` (`integer`, optional, `minimum: 1`, default `1`): `Número da página para resultados paginados (inicia em 1).`
+  - `page` (`integer`, optional, `minimum: 1`, default `1`): `Número da página para resultados paginados (inicia em 1). Interrompa a paginação quando next for null; avance incrementando o argumento page e nunca acesse diretamente a URL do campo next.`
   - `limite` (`integer`, optional, `minimum: 1`, `maximum: 100`): `Quantidade máxima de itens retornados por página (1 a 100).`
   - `required`: `[]`
 - **Execution Flow:**
@@ -217,12 +217,12 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
 ### 3.8 `consultar_pnl_e_renda`
 
 - **Title (`pt-BR`):** `Consultar PnL e Renda da Conta`
-- **Description (`pt-BR`):** `Consulta lucros/perdas (PnL) e geração de renda da conta na granularidade e janela de meses especificadas.`
+- **Description (`pt-BR`):** `Consulta lucros/perdas (PnL) e geração de renda da conta. O parâmetro meses filtra apenas o resumo de PnL (granularidade "resumo", pnl_chart_data); renda retorna o histórico completo sem filtro por meses, e em granularidade "anual" o bloco renda corresponde a account_monthly_income (registros mensais).`
 - **`inputSchema`:**
   - `tipo` (`string`, optional, `enum: ['pnl', 'renda', 'ambos']`, default `'ambos'`): `Tipo de métrica desejada: 'pnl', 'renda' ou 'ambos'.`
-  - `granularidade` (`string`, optional, `enum: ['resumo', 'diario', 'mensal', 'anual']`, default `'resumo'`): `Granularidade da série: 'resumo', 'diario' (renda retorna account_proportional_income em % mensal), 'mensal' ou 'anual'.`
-  - `meses` (`integer`, optional, `minimum: 1`, `maximum: 120`, default `6`): `Janela de histórico em meses aplicada ao resumo de PnL (pnl_chart_data).`
-  - `page` (`integer`, optional, `minimum: 1`): `Número da página para tabelas paginadas (account_daily, account_monthly, account_yearly e renda).`
+  - `granularidade` (`string`, optional, `enum: ['resumo', 'diario', 'mensal', 'anual']`, default `'resumo'`): `Granularidade da série: 'resumo', 'diario' (renda retorna account_proportional_income em % mensal), 'mensal' ou 'anual' (renda retorna account_monthly_income em registros mensais).`
+  - `meses` (`integer`, optional, `minimum: 1`, `maximum: 120`, default `6`): `Janela de histórico em meses aplicada exclusivamente ao resumo de PnL (granularidade "resumo", pnl_chart_data); não filtra renda nem tabelas paginadas.`
+  - `page` (`integer`, optional, `minimum: 1`): `Número da página para tabelas paginadas (account_daily, account_monthly, account_yearly e renda). Interrompa a paginação quando next for null; avance incrementando o argumento page e nunca acesse diretamente a URL do campo next.`
   - `required`: `[]`
 - **Endpoint Dispatch Matrix:**
 
@@ -260,7 +260,7 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
 - **Description (`pt-BR`):** `Consulta eventos corporativos, dividendos, JCP e proventos das posições em custódia (com filtro opcional por ticker e paginação). O endpoint não filtra por pendência no servidor; inspecione o campo is_applied (false = pendente, true = aplicado/liquidado) nos resultados.`
 - **`inputSchema`:**
   - `ticker` (`string`, optional, `minLength: 1`): `Filtrar eventos por código do ativo (ex.: BBAS3).`
-  - `page` (`integer`, optional, `minimum: 1`, default `1`): `Número da página para resultados paginados (inicia em 1).`
+  - `page` (`integer`, optional, `minimum: 1`, default `1`): `Número da página para resultados paginados (inicia em 1). Interrompa a paginação quando next for null; avance incrementando o argumento page e nunca acesse diretamente a URL do campo next.`
   - `limite` (`integer`, optional, `minimum: 1`, `maximum: 100`): `Quantidade máxima de itens retornados por página (1 a 100).`
   - `required`: `[]`
 - **Execution Flow:**
@@ -275,7 +275,7 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
 - **`inputSchema`:**
   - `ticker` (`string`, optional, `minLength: 1`): `Filtrar operações por código do ativo (ex.: ITUB4).`
   - `limite` (`integer`, optional, `minimum: 1`, `maximum: 100`, default `20`): `Quantidade máxima de operações retornadas por página.`
-  - `page` (`integer`, optional, `minimum: 1`, default `1`): `Número da página para resultados paginados (inicia em 1).`
+  - `page` (`integer`, optional, `minimum: 1`, default `1`): `Número da página para resultados paginados (inicia em 1). Interrompa a paginação quando next for null; avance incrementando o argumento page e nunca acesse diretamente a URL do campo next.`
   - `required`: `[]`
 - **Execution Flow:**
   1. Resolve `limite = args.limite ?? 20`.

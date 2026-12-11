@@ -70,7 +70,7 @@ Adds the 14th operational/analytical MCP tool, `consultar_posicoes_carteira`, to
         type: 'integer',
         minimum: 1,
         description:
-          'Número da página para posições atuais em custódia no modo consolidado (inicia em 1; não usar com nome_carteira).',
+          'Número da página para posições atuais em custódia no modo consolidado (inicia em 1; não usar com nome_carteira). Interrompa a paginação quando next for null; avance incrementando o argumento page e nunca acesse diretamente a URL do campo next.',
       },
       limite: {
         type: 'integer',
