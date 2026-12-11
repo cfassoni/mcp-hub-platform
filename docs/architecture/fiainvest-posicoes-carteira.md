@@ -69,7 +69,6 @@ Adds the 14th operational/analytical MCP tool, `consultar_posicoes_carteira`, to
       page: {
         type: 'integer',
         minimum: 1,
-        default: 1,
         description:
           'Número da página para posições atuais em custódia no modo consolidado (inicia em 1; não usar com nome_carteira).',
       },
@@ -167,7 +166,7 @@ Before issuing any `discovery` or `client` call:
 1. **Schema validation (`validateArgs`):**
    - `args` MUST be a plain JSON object; unknown keys MUST be rejected (`additionalProperties: false`).
    - `nome_carteira`: when defined, MUST be a non-whitespace string (`typeof v === 'string' && v.trim().length > 0`).
-   - `page`: when defined, MUST be an integer `>= 1`.
+   - `page`: when defined, MUST be an integer `>= 1` (intentionally omits `default: 1` so MCP clients materializing schema defaults do not send `page: 1` on wallet-scoped calls).
    - `limite`: when defined, MUST be an integer in `1..100`.
 2. **Cross-field exclusivity (`spec.validate`):**
    - If `args.nome_carteira !== undefined && (args.page !== undefined || args.limite !== undefined)`, reject deterministically with:

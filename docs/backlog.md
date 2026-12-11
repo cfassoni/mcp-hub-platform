@@ -364,6 +364,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | **TSK-04.12** (#80) | `[BUG-03b]` `simular_estrutura_opcoes` Body, Leg Schema & Live Probe | Standard | done | TSK-04.7 | Live `@modelcontextprotocol/inspector` probe on `mcphub-local` confirms `options_list[]` DRF serializer fields (+ `communications`/`position_events` filters); fixes `amount`/`asset_ratio`/`consider_base_ticker_cost`, `items.properties`/`required`, and recursive leg validation; 100% coverage. |
 | **TSK-04.13** (#81) | `[FEAT-01]` Add `consultar_posicoes_carteira` Custody Tool | Complex | done | TSK-04.4 | Standalone spec `docs/architecture/fiainvest-posicoes-carteira.md` (PO approval gate) + 14th tool using `wallets/{id}/` + `hierarchical_positions/{id}/` (wallet mode) and `simplified_list` + `current_positions` + `account_open_options_positions` (account mode); 100% coverage. |
 | **TSK-04.14** (#92) | `[BUG-R2-01]` Remove Speculative `apenas_pendentes` Filter in `consultar_eventos_posicao` | Standard | done | TSK-04.11 | Remove `apenas_pendentes` & `status=pending` per PO Dossier #4 (Option A), document `is_applied` inspection in tool description, update `docs/architecture/fiainvest-tools.md` §3.10 & tests; 100% coverage. |
+| **TSK-04.15** (#112) | Remove `default: 1` from `page` in `consultar_posicoes_carteira` | Standard | done | TSK-04.13 | Remove `default: 1` on `page` in `consultar_posicoes_carteira.inputSchema` only, preserve strict `nome_carteira` vs `page`/`limite` mutual-exclusion validation, update `docs/architecture/fiainvest-posicoes-carteira.md` & tests; 100% coverage. |
 
 ### Micro-Spec: `TSK-04.7` (#75) — Surface Sanitized Upstream `4xx` Error Bodies
 
@@ -413,6 +414,19 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 2. **Input/Output Contract:** Remove `apenas_pendentes` from `consultar_eventos_posicao.inputSchema.properties` (leaving `ticker`, `page`, `limite`) and remove `status: 'pending'` from the upstream query string. Update `description` (`pt-BR`) to clarify that the upstream endpoint does not filter server-side by pending status and clients should inspect `is_applied` (`false` = pendente, `true` = aplicado/liquidado).
 3. **Invariants & Failure Modes:** Only authentic DRF query parameters (`ticker`, `page`, `page_size`) are sent to `/api/wallet/position_events/`; `additionalProperties: false` rejects unknown arguments including `apenas_pendentes`.
 4. **Verification Criteria:** Pre-fix red test in `tools.test.ts` fails reproducibly while `apenas_pendentes` / `status=pending` remains; post-fix `npm run build`, `npm run gate` (100% V8 statement coverage), and `npm audit --audit-level=high` exit `0`.
+
+### Micro-Spec: `TSK-04.15` (#112) — Remove `page` Default in `consultar_posicoes_carteira`
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* Remove `default: 1` from `consultar_posicoes_carteira.inputSchema.properties.page` in `plugins/fiainvest/src/tools.ts`, `docs/architecture/fiainvest-posicoes-carteira.md`, and `plugins/fiainvest/test/tools.test.ts`.
+   - *Non-Scope:* `PAGE_SCHEMA` used by other paginated tools, strict `nome_carteira` vs `page`/`limite` mutual-exclusion `validate` hook, and upstream payloads.
+2. **Input/Output Contract:**
+   - `consultar_posicoes_carteira.inputSchema.properties.page` exposes `{ type: 'integer', minimum: 1, description: ... }` with NO `default`.
+   - `{ nome_carteira }` succeeds in wallet mode; `{ nome_carteira, page }` still returns `isError: true` (`page e limite só se aplicam ao modo consolidado (sem nome_carteira)`).
+3. **Invariants & Failure Modes:**
+   - Other paginated tools (`consultar_notificacoes`, `consultar_ranking_ia`, `consultar_eventos_posicao`, `consultar_historico_operacoes`) keep `default: 1` from `PAGE_SCHEMA`; zero `/* v8 ignore */`.
+4. **Verification Criteria:**
+   - Red test in `plugins/fiainvest/test/tools.test.ts` fails pre-fix; post-fix `npm run build`, `npm run gate` (100% V8 statement coverage), and `npm audit --audit-level=high` exit `0`.
 
 ---
 
