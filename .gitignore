@@ -34,3 +34,4 @@ out/
 npm-debug.log*
 .DS_Store
 Thumbs.db
+.playwright-mcp/
