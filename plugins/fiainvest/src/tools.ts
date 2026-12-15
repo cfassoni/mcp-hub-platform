@@ -69,6 +69,9 @@ const EXPIRATION_DATE_SCHEMA: JsonSchema = {
 const PAGINATION_GUIDANCE =
   'Interrompa a paginação quando next for null; avance incrementando o argumento page e nunca acesse diretamente a URL do campo next.';
 
+export const UPSTREAM_FIDELITY_NOTICE =
+  'Valores repassados exatamente como a API FIA Invest os retorna: tipos (números ou booleanos como texto), formatos de data, casas decimais e ruído de ponto flutuante vêm da origem e não são corrigidos pelo conector; arredonde apenas ao apresentar ao usuário.';
+
 const PAGE_SCHEMA: JsonSchema = {
   type: 'integer',
   minimum: 1,
@@ -896,7 +899,7 @@ export function createFiaInvestTools(
   return TOOL_SPECS.map((spec) => ({
     name: spec.name,
     title: spec.title,
-    description: spec.description,
+    description: `${spec.description} ${UPSTREAM_FIDELITY_NOTICE}`,
     inputSchema: spec.inputSchema,
     annotations: {
       title: spec.title,

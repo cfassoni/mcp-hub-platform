@@ -12,6 +12,7 @@ import {
   type FiaInvestFetchFn,
   type FiaInvestToolName,
 } from '../src/index.js';
+import { UPSTREAM_FIDELITY_NOTICE } from '../src/tools.js';
 
 function loadFixture(name: string): unknown {
   const path = fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
@@ -997,7 +998,7 @@ describe('TSK-04.13 consultar_posicoes_carteira Custody Tool', () => {
 
     expect(tool.title).toBe('Consultar Posições e Custódia da Carteira');
     expect(tool.description).toBe(
-      'Consulta posições em custódia (ações, opções e caixa) de uma carteira específica ou o consolidado da conta FIA Invest.',
+      `Consulta posições em custódia (ações, opções e caixa) de uma carteira específica ou o consolidado da conta FIA Invest. ${UPSTREAM_FIDELITY_NOTICE}`,
     );
     expect(tool.annotations).toEqual({
       title: 'Consultar Posições e Custódia da Carteira',
@@ -1564,5 +1565,16 @@ describe('TSK-04.18 pricing_account_source numeric identifier stripping (#116)',
       wallet: walletDetail,
       hierarchical_positions: hierarchicalPositions,
     });
+  });
+
+  it('appends UPSTREAM_FIDELITY_NOTICE once to every tool description (TSK-04.22 / #126)', () => {
+    const { client, discovery } = createHarness(() => jsonResponse({}));
+    const tools = createFiaInvestTools(client, discovery);
+
+    expect(tools).toHaveLength(14);
+    for (const tool of tools) {
+      expect(tool.description.endsWith(` ${UPSTREAM_FIDELITY_NOTICE}`)).toBe(true);
+      expect(tool.description.split(UPSTREAM_FIDELITY_NOTICE)).toHaveLength(2);
+    }
   });
 });
