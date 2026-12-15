@@ -384,6 +384,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | **TSK-04.18** (#116) | Strip Internal Numeric `pricing_account_source` Identifiers from Tool Responses | Standard | done | TSK-04.17 | Recursively strip `pricing_account_source` and `*_pricing_account_source` keys when value is purely numeric (`/^\d+$/` or non-negative integer) across all FIA Invest tool responses while preserving textual markers (`"Black-Scholes"`, `"yfinance"`, `"B3 close price"`), add fixtures covering both shapes, update `docs/architecture/fiainvest-tools.md` §4.2 & tests; 100% coverage. |
 | **TSK-04.19** (#123) | Strip `account_user_email` Recursively from Every Tool Response | Standard | done | TSK-04.18 | Extend `toPassThroughResult` recursive sanitizer in `plugins/fiainvest/src/tools.ts` to drop every key named `account_user_email` at any depth across all 14 tools, remove redundant `omitAccountUserEmail`/`stripAccountUserEmail` helpers, update `docs/architecture/fiainvest-tools.md` & tests; 100% coverage. |
 | **TSK-04.21** (#124) | Replace Non-Authentic Wallet-Mode Fixtures with Real Upstream Shape | Standard | done | TSK-04.13 | Rewrite `wallet-detail.json` and `hierarchical-positions.json` with authentic upstream key structure and type quirks using synthetic data only (`PETR4`, `ITUB4`, `Carteira Demo`), document observed 3x position duplication in `docs/architecture/fiainvest-posicoes-carteira.md`, and add shape assertions in `tools.test.ts`; zero `src/` changes. |
+| **TSK-04.20** (#125) | Document `OPEN` Publication Window in `consultar_ranking_ia` | Standard | done | TSK-04.17 | Append `pt-BR` guidance on the next-business-day `OPEN` publication window to `consultar_ranking_ia.description` and `status.description`, mirror in `docs/architecture/fiainvest-tools.md` §3.4, and add description tests; zero query/runtime behavior changes. |
 
 ### Micro-Spec: `TSK-04.7` (#75) — Surface Sanitized Upstream `4xx` Error Bodies
 
@@ -507,6 +508,19 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
    - Synthetic data only: `PETR4` and `ITUB4` (`item_type: "STOCK"`, `option_*` fields `null`, `children: []`), fake UUIDs (`00000000-0000-4000-8000-00000000000N`), wallet `"Carteira Demo"` (`"DEMO"`), round made-up numbers. Zero `src/` changes.
 4. **Verification Criteria:**
    - Shape assertions in `plugins/fiainvest/test/tools.test.ts` pass; `npm run build`, `npm run gate`, and `npm audit --audit-level=high` exit `0`.
+
+### Micro-Spec: `TSK-04.20` (#125) — Document `OPEN` Publication Window in `consultar_ranking_ia`
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* Update `description` and `inputSchema.properties.status.description` of `consultar_ranking_ia` in `plugins/fiainvest/src/tools.ts`, mirror in `docs/architecture/fiainvest-tools.md` §3.4, and add description assertions in `plugins/fiainvest/test/tools.test.ts`.
+   - *Non-Scope:* Any change to the upstream query built in `run`, new parameters, fallback logic, or other tools.
+2. **Input/Output Contract:**
+   - `consultar_ranking_ia.description` appends a concise `pt-BR` sentence explaining that the `OPEN` calculation for a date is published only early on the next business day, so `status="OPEN"` without `date` may return an empty list until then (in which case repeat with `date` set to the previous trading day).
+   - `status.description` preserves enum semantics and adds that `OPEN` for a date is published early on the next business day.
+3. **Invariants & Failure Modes:**
+   - Query parameters and runtime execution remain identical; zero invented guarantees (use "pode", not "sempre").
+4. **Verification Criteria:**
+   - Red description test first in `plugins/fiainvest/test/tools.test.ts`; `npm run build`, `npm run gate`, and `npm audit --audit-level=high` exit `0`.
 
 ---
 
