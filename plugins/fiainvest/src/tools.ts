@@ -372,7 +372,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
     name: 'consultar_ranking_ia',
     title: 'Consultar Ranking IA (Sharpe)',
     description:
-      'Consulta o ranking preditivo Plurii IA (Sharpe) com filtros opcionais por índices (IDIV, IBOV, SMLL), market maker, ticker, período de cálculo (status) ou data (date). O endpoint publica dois períodos por data de referência — MID_DAY (meio do dia) e OPEN (fechamento, cálculo mais recente para a data) — portanto cada ativo pode aparecer uma vez por status quando status/date são omitidos.',
+      'Consulta o ranking preditivo Plurii IA (Sharpe) com filtros opcionais por índices (IDIV, IBOV, SMLL), market maker, ticker, período de cálculo (status) ou data (date). O endpoint publica dois períodos por data de referência — MID_DAY (meio do dia) e OPEN (fechamento, cálculo mais recente para a data) — portanto cada ativo pode aparecer uma vez por status quando status/date são omitidos. O cálculo OPEN de uma data é publicado somente na madrugada do dia útil seguinte; até lá, status="OPEN" sem date pode retornar lista vazia — nesse caso, informe date com o pregão anterior.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -401,7 +401,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
           type: 'string',
           enum: ['MID_DAY', 'OPEN'],
           description:
-            'Período de cálculo do ranking: "MID_DAY" (meio do dia) ou "OPEN" (fechamento, cálculo mais recente para uma data). Se omitido, usa o comportamento padrão da API.',
+            'Período de cálculo do ranking: "MID_DAY" (meio do dia) ou "OPEN" (fechamento, cálculo mais recente para uma data; OPEN de uma data é publicado na madrugada do dia útil seguinte). Se omitido, usa o comportamento padrão da API.',
         },
         date: {
           type: 'string',

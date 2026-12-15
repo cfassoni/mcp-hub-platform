@@ -122,6 +122,9 @@ describe('TSK-04.4 / TSK-04.13 14 Operational & Analytical Tools (plugins/fiainv
     expect(ranking.description).toContain('status');
     expect(ranking.description).toContain('date');
     expect(ranking.description).toContain('mais recente');
+    expect(ranking.description).toContain('dia útil seguinte');
+    expect(ranking.description).toContain('pregão anterior');
+    expect(ranking.inputSchema.properties?.status?.description).toContain('dia útil seguinte');
 
     const pnl = getTool(tools, 'consultar_pnl_e_renda');
     expect(pnl.description).toContain('account_monthly_income');

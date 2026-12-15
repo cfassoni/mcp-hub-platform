@@ -158,14 +158,14 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
 ### 3.4 `consultar_ranking_ia`
 
 - **Title (`pt-BR`):** `Consultar Ranking IA (Sharpe)`
-- **Description (`pt-BR`):** `Consulta o ranking preditivo Plurii IA (Sharpe) com filtros opcionais por índices (IDIV, IBOV, SMLL), market maker, ticker, período de cálculo (status) ou data (date). O endpoint publica dois períodos por data de referência — MID_DAY (meio do dia) e OPEN (fechamento, cálculo mais recente para a data) — portanto cada ativo pode aparecer uma vez por status quando status/date são omitidos.`
+- **Description (`pt-BR`):** `Consulta o ranking preditivo Plurii IA (Sharpe) com filtros opcionais por índices (IDIV, IBOV, SMLL), market maker, ticker, período de cálculo (status) ou data (date). O endpoint publica dois períodos por data de referência — MID_DAY (meio do dia) e OPEN (fechamento, cálculo mais recente para a data) — portanto cada ativo pode aparecer uma vez por status quando status/date são omitidos. O cálculo OPEN de uma data é publicado somente na madrugada do dia útil seguinte; até lá, status="OPEN" sem date pode retornar lista vazia — nesse caso, informe date com o pregão anterior.`
 - **`inputSchema`:**
   - `idiv` (`boolean`, optional): `Filtrar ativos pertencentes ao índice IDIV.`
   - `market_maker` (`boolean`, optional): `Filtrar ativos com formador de mercado (market maker) em opções.`
   - `ibov` (`boolean`, optional): `Filtrar ativos pertencentes ao índice IBOV.`
   - `smll` (`boolean`, optional): `Filtrar ativos pertencentes ao índice SMLL.`
   - `ticker` (`string`, optional, `minLength: 1`): `Filtrar por código do ativo (ex.: PETR4).`
-  - `status` (`string`, optional, `enum: ['MID_DAY', 'OPEN']`): `Período de cálculo do ranking: "MID_DAY" (meio do dia) ou "OPEN" (fechamento, cálculo mais recente para uma data). Se omitido, usa o comportamento padrão da API.`
+  - `status` (`string`, optional, `enum: ['MID_DAY', 'OPEN']`): `Período de cálculo do ranking: "MID_DAY" (meio do dia) ou "OPEN" (fechamento, cálculo mais recente para uma data; OPEN de uma data é publicado na madrugada do dia útil seguinte). Se omitido, usa o comportamento padrão da API.`
   - `date` (`string`, optional, `pattern: '^\\d{4}-\\d{2}-\\d{2}$'`): `Data de referência do ranking no formato YYYY-MM-DD (ex.: 2026-12-09). Se omitida, usa a data padrão da API.`
   - `page` (`integer`, optional, `minimum: 1`, default `1`): `Número da página para resultados paginados (inicia em 1). Interrompa a paginação quando next for null; avance incrementando o argumento page e nunca acesse diretamente a URL do campo next.`
   - `limite` (`integer`, optional, `minimum: 1`, `maximum: 100`): `Quantidade máxima de itens retornados por página (1 a 100).`
