@@ -385,6 +385,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | **TSK-04.19** (#123) | Strip `account_user_email` Recursively from Every Tool Response | Standard | done | TSK-04.18 | Extend `toPassThroughResult` recursive sanitizer in `plugins/fiainvest/src/tools.ts` to drop every key named `account_user_email` at any depth across all 14 tools, remove redundant `omitAccountUserEmail`/`stripAccountUserEmail` helpers, update `docs/architecture/fiainvest-tools.md` & tests; 100% coverage. |
 | **TSK-04.21** (#124) | Replace Non-Authentic Wallet-Mode Fixtures with Real Upstream Shape | Standard | done | TSK-04.13 | Rewrite `wallet-detail.json` and `hierarchical-positions.json` with authentic upstream key structure and type quirks using synthetic data only (`PETR4`, `ITUB4`, `Carteira Demo`), document observed 3x position duplication in `docs/architecture/fiainvest-posicoes-carteira.md`, and add shape assertions in `tools.test.ts`; zero `src/` changes. |
 | **TSK-04.20** (#125) | Document `OPEN` Publication Window in `consultar_ranking_ia` | Standard | done | TSK-04.17 | Append `pt-BR` guidance on the next-business-day `OPEN` publication window to `consultar_ranking_ia.description` and `status.description`, mirror in `docs/architecture/fiainvest-tools.md` §3.4, and add description tests; zero query/runtime behavior changes. |
+| **TSK-04.22** (#126) | State Upstream Value Fidelity in Every Tool Description | Standard | done | TSK-04.20 | Export `UPSTREAM_FIDELITY_NOTICE` in `plugins/fiainvest/src/tools.ts`, append it once to all 14 tool descriptions in `createFiaInvestTools`, document in `docs/architecture/fiainvest-tools.md` §4.3 (`core-invariants.md` §5), and add per-tool description tests; zero output changes. |
 
 ### Micro-Spec: `TSK-04.7` (#75) — Surface Sanitized Upstream `4xx` Error Bodies
 
@@ -521,6 +522,18 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
    - Query parameters and runtime execution remain identical; zero invented guarantees (use "pode", not "sempre").
 4. **Verification Criteria:**
    - Red description test first in `plugins/fiainvest/test/tools.test.ts`; `npm run build`, `npm run gate`, and `npm audit --audit-level=high` exit `0`.
+
+### Micro-Spec: `TSK-04.22` (#126) — State Upstream Value Fidelity in Every Tool Description
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* Export `UPSTREAM_FIDELITY_NOTICE` next to `PAGINATION_GUIDANCE` in `plugins/fiainvest/src/tools.ts`, append it in `createFiaInvestTools` as `` `${spec.description} ${UPSTREAM_FIDELITY_NOTICE}` ``, document in `docs/architecture/fiainvest-tools.md` §4.3, and add per-tool description assertions in `plugins/fiainvest/test/tools.test.ts`.
+   - *Non-Scope:* `annotations.title`, `title`, input schemas, resources, prompts, skills, gateway `InitializeResult.instructions`, or any value normalization.
+2. **Input/Output Contract:**
+   - Every tool returned by `createFiaInvestTools` has `description` ending with `UPSTREAM_FIDELITY_NOTICE` (after one space), occurring exactly once.
+3. **Invariants & Failure Modes:**
+   - All tool outputs remain byte-for-byte identical to upstream; original `TOOL_SPECS` description text remains first and unchanged.
+4. **Verification Criteria:**
+   - Red test first in `plugins/fiainvest/test/tools.test.ts` asserting `endsWith(UPSTREAM_FIDELITY_NOTICE)` and single occurrence for all 14 tools; `npm run build`, `npm run gate` (100% statement coverage), and `npm audit --audit-level=high` exit `0`.
 
 ---
 

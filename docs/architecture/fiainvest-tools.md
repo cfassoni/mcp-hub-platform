@@ -370,7 +370,8 @@ Every `execute(args)` call MUST validate `args` before invoking `client` or `dis
 
 ### 4.3 Upstream Contract Inviolability & Web Standards
 
-- **Zero Fabrication:** Never round, reformat, or alter upstream numerical values or invent ghost fields.
+- **Zero Fabrication:** Never round, reformat, or alter upstream numerical values or invent ghost fields (`docs/rules/core-invariants.md §5`).
+- **Tool Description Fidelity Notice (`TSK-04.22` / #126):** `createFiaInvestTools` appends `UPSTREAM_FIDELITY_NOTICE` (after one space) to every tool's `description` so LLM clients know that stringified numbers/booleans, date formats, decimal places, and floating-point noise originate from upstream and are not normalized by the connector (`docs/rules/core-invariants.md §5`).
 - **Zero Node-Only APIs:** `plugins/fiainvest/src/tools.ts` MUST contain zero `node:*`, zero `process.env`, zero `Buffer`, and zero `/* v8 ignore */`.
 
 ---
