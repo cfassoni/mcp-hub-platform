@@ -189,7 +189,8 @@ Before issuing any `discovery` or `client` call:
 ## 5. Verification Criteria
 
 1. **Offline Fixtures (`plugins/fiainvest/test/fixtures/`):**
-   - Add `wallet-detail.json` (authentic DRF response for `GET /api/wallet/wallets/:id/`) and `hierarchical-positions.json` (authentic DRF response for `GET /api/wallet/hierarchical_positions/:id/`).
+   - `wallet-detail.json` (authentic DRF response shape for `GET /api/wallet/wallets/:id/`, synthetic values) and `hierarchical-positions.json` (authentic DRF response shape for `GET /api/wallet/hierarchical_positions/:id/`, synthetic values).
+   - **Upstream payload shape (observed 2026-12-14):** `GET /api/wallet/wallets/:id/` returns `positions[]` and `strategies[].primary_position`, and `GET /api/wallet/hierarchical_positions/:id/` returns `results[]` (`Position & { children: Position[] }`), so each position appears across `positions[]`, `strategies[].primary_position`, and `hierarchical_positions.results[]`.
    - Reuse existing `simplified-list.json`, `current-positions.json`, and `account-open-options.json`.
 2. **Test Suite (`plugins/fiainvest/test/tools.test.ts` & `plugins/fiainvest/test/prompts-plugin.test.ts`):**
    - Update tool-count and `FIAINVEST_TOOL_NAMES` assertions from 13 to 14 in `tools.test.ts` and `prompts-plugin.test.ts`.

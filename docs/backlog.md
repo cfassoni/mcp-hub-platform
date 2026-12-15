@@ -383,6 +383,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | **TSK-04.17** (#113) | Align FIA Invest Tool Descriptions with Upstream Scope & Pagination | Standard | done | TSK-04.16 | Reword `pt-BR` descriptions for `obter_acoes_a_realizar`, `consultar_notificacoes`, `consultar_ranking_ia`, `consultar_pnl_e_renda`, and pagination guidance across all 6 paginated tools without altering request params or response payloads; update architecture docs & tests; 100% coverage. |
 | **TSK-04.18** (#116) | Strip Internal Numeric `pricing_account_source` Identifiers from Tool Responses | Standard | done | TSK-04.17 | Recursively strip `pricing_account_source` and `*_pricing_account_source` keys when value is purely numeric (`/^\d+$/` or non-negative integer) across all FIA Invest tool responses while preserving textual markers (`"Black-Scholes"`, `"yfinance"`, `"B3 close price"`), add fixtures covering both shapes, update `docs/architecture/fiainvest-tools.md` §4.2 & tests; 100% coverage. |
 | **TSK-04.19** (#123) | Strip `account_user_email` Recursively from Every Tool Response | Standard | done | TSK-04.18 | Extend `toPassThroughResult` recursive sanitizer in `plugins/fiainvest/src/tools.ts` to drop every key named `account_user_email` at any depth across all 14 tools, remove redundant `omitAccountUserEmail`/`stripAccountUserEmail` helpers, update `docs/architecture/fiainvest-tools.md` & tests; 100% coverage. |
+| **TSK-04.21** (#124) | Replace Non-Authentic Wallet-Mode Fixtures with Real Upstream Shape | Standard | done | TSK-04.13 | Rewrite `wallet-detail.json` and `hierarchical-positions.json` with authentic upstream key structure and type quirks using synthetic data only (`PETR4`, `ITUB4`, `Carteira Demo`), document observed 3x position duplication in `docs/architecture/fiainvest-posicoes-carteira.md`, and add shape assertions in `tools.test.ts`; zero `src/` changes. |
 
 ### Micro-Spec: `TSK-04.7` (#75) — Surface Sanitized Upstream `4xx` Error Bodies
 
@@ -493,6 +494,19 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
    - All other keys, values, numeric precision, and ordering stay byte-for-byte identical to upstream; `account_user_email` never appears in `content[0].text` or `structuredContent` of any tool; existing `pricing_account_source` stripping behavior remains unchanged; zero `/* v8 ignore */`.
 4. **Verification Criteria:**
    - Red tests first in `plugins/fiainvest/test/tools.test.ts` covering `consultar_pnl_e_renda` (`tipo: 'renda'`) and nested `account_user_email` in another tool; `npm run build`, `npm run gate` (100% V8 statement coverage), `apps/mcp-gateway/test/fiainvest-resilience-e2e.test.ts`, and `npm audit --audit-level=high` exit `0`.
+
+### Micro-Spec: `TSK-04.21` (#124) — Replace Non-Authentic Wallet-Mode Fixtures with Real Upstream Shape
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* Rewrite `plugins/fiainvest/test/fixtures/wallet-detail.json` and `plugins/fiainvest/test/fixtures/hierarchical-positions.json` with authentic upstream key structure and type quirks (synthetic data only), add an observed-shape note in `docs/architecture/fiainvest-posicoes-carteira.md`, and add shape assertions in `plugins/fiainvest/test/tools.test.ts`.
+   - *Non-Scope:* Any change to `plugins/fiainvest/src/` or to which upstream endpoints wallet mode calls.
+2. **Input/Output Contract:**
+   - `wallet-detail.json` matches `{ id, name, code, percentage_targeted, is_active, wallet_details, wallet_parameters, wallet_actions, positions, strategies, wallet_automation_algorithm }`.
+   - `hierarchical-positions.json` matches `{ count, page_count, results: [Position & { children: Position[] }] }` (preserving `page_count: 0` while `count > 0`, string vs number `ml_percentile` quirks, and shared position `id`s across `positions[]`, `strategies[].primary_position`, and `hierarchical_positions.results[]`).
+3. **Invariants & Failure Modes:**
+   - Synthetic data only: `PETR4` and `ITUB4` (`item_type: "STOCK"`, `option_*` fields `null`, `children: []`), fake UUIDs (`00000000-0000-4000-8000-00000000000N`), wallet `"Carteira Demo"` (`"DEMO"`), round made-up numbers. Zero `src/` changes.
+4. **Verification Criteria:**
+   - Shape assertions in `plugins/fiainvest/test/tools.test.ts` pass; `npm run build`, `npm run gate`, and `npm audit --audit-level=high` exit `0`.
 
 ---
 

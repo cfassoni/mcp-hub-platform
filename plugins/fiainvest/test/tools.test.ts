@@ -1490,4 +1490,76 @@ describe('TSK-04.18 pricing_account_source numeric identifier stripping (#116)',
       results: [{ id: 42, message: 'Dividend credited', meta: {} }],
     });
   });
+
+  it('uses authentic upstream wallet-mode fixture shapes and type quirks (TSK-04.21 / #124)', async () => {
+    const simplifiedList = loadFixture('simplified-list.json');
+    const walletDetail = loadFixture('wallet-detail.json') as Record<string, unknown>;
+    const hierarchicalPositions = loadFixture('hierarchical-positions.json') as Record<
+      string,
+      unknown
+    >;
+
+    const { client, discovery } = createHarness((url) => {
+      switch (url.pathname) {
+        case '/api/wallet/wallets/simplified_list/':
+          return jsonResponse(simplifiedList);
+        case '/api/wallet/wallets/201a2745-be0d-4c73-9a86-6c1468aa2a80/':
+          return jsonResponse(walletDetail);
+        case '/api/wallet/hierarchical_positions/201a2745-be0d-4c73-9a86-6c1468aa2a80/':
+          return jsonResponse(hierarchicalPositions);
+        default:
+          return jsonResponse({}, 404);
+      }
+    });
+
+    const tools = createFiaInvestTools(client, discovery);
+    const res = await getTool(tools, 'consultar_posicoes_carteira').execute({
+      nome_carteira: 'BTG Ações',
+    });
+    expect(res.isError).toBeUndefined();
+
+    const structured = res.structuredContent as {
+      wallet: {
+        positions: Array<Record<string, unknown>>;
+        strategies: Array<Record<string, unknown>>;
+      };
+      hierarchical_positions: {
+        count: number;
+        page_count: number;
+        results: Array<Record<string, unknown>>;
+      };
+    };
+
+    expect(Array.isArray(structured.wallet.positions)).toBe(true);
+    expect(structured.wallet.positions).toHaveLength(2);
+    expect(Array.isArray(structured.wallet.strategies)).toBe(true);
+    expect(structured.wallet.strategies).toHaveLength(2);
+
+    expect(structured.hierarchical_positions.count).toBeGreaterThan(0);
+    expect(structured.hierarchical_positions.page_count).toBe(0);
+    expect(Array.isArray(structured.hierarchical_positions.results)).toBe(true);
+    for (const item of structured.hierarchical_positions.results) {
+      expect(Array.isArray(item.children)).toBe(true);
+      expect(typeof item.ml_percentile).toBe('number');
+    }
+
+    const pos0 = structured.wallet.positions[0]!;
+    const strat0 = structured.wallet.strategies[0]!;
+    const primary0 = strat0.primary_position as Record<string, unknown>;
+    const hier0 = structured.hierarchical_positions.results[0]!;
+    expect(pos0.id).toBe(primary0.id);
+    expect(pos0.id).toBe(hier0.id);
+    expect(typeof pos0.ml_percentile).toBe('string');
+    expect(typeof primary0.ml_percentile).toBe('string');
+    expect(typeof strat0.ml_percentile).toBe('number');
+    expect(typeof pos0.last_price).toBe('string');
+    expect(typeof pos0.average_price).toBe('string');
+    expect(res.structuredContent).toEqual({
+      mode: 'wallet',
+      wallet_id: '201a2745-be0d-4c73-9a86-6c1468aa2a80',
+      wallet_name: 'BTG Ações',
+      wallet: walletDetail,
+      hierarchical_positions: hierarchicalPositions,
+    });
+  });
 });
