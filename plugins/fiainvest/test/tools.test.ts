@@ -1430,4 +1430,64 @@ describe('TSK-04.18 pricing_account_source numeric identifier stripping (#116)',
     const thirdResult = cp.results[2]!;
     expect(thirdResult.last_market_price_pricing_account_source).toBe('B3 close price');
   });
+
+  it('strips account_user_email recursively from renda and nested tool responses', async () => {
+    const { client, discovery } = createHarness((url) => {
+      if (url.pathname === '/api/pnl/account_monthly_income/') {
+        return jsonResponse({
+          count: 1,
+          next: null,
+          previous: null,
+          results: [
+            {
+              month: '2026-11',
+              total_income: 120.5,
+              account_user_email: 'renda-user@example.com',
+            },
+          ],
+        });
+      }
+      if (url.pathname === '/api/user/communications/') {
+        return jsonResponse({
+          count: 1,
+          next: null,
+          previous: null,
+          results: [
+            {
+              id: 42,
+              message: 'Dividend credited',
+              meta: { account_user_email: 'x@example.com' },
+            },
+          ],
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const tools = createFiaInvestTools(client, discovery);
+
+    const rendaRes = await getTool(tools, 'consultar_pnl_e_renda').execute({
+      tipo: 'renda',
+      granularidade: 'mensal',
+      page: 1,
+    });
+    expect(rendaRes.isError).toBeUndefined();
+    expect((rendaRes.content[0] as { text: string }).text).not.toContain('account_user_email');
+    expect(rendaRes.structuredContent).toEqual({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [{ month: '2026-11', total_income: 120.5 }],
+    });
+
+    const notifRes = await getTool(tools, 'consultar_notificacoes').execute({ page: 1 });
+    expect(notifRes.isError).toBeUndefined();
+    expect((notifRes.content[0] as { text: string }).text).not.toContain('account_user_email');
+    expect(notifRes.structuredContent).toEqual({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [{ id: 42, message: 'Dividend credited', meta: {} }],
+    });
+  });
 });

@@ -237,7 +237,7 @@ All `inputSchema` objects MUST set `type: 'object'` and `additionalProperties: f
   - `GET /api/pnl/pnl_chart_data/`: pass `{ period: 'monthly', period_count: meses }` (default `meses = 6`).
   - `GET /api/pnl/monthly_income_chart_data/`: no query parameters.
   - `GET /api/pnl/account_*`: forward `{ page }` when `page` is provided (never `?months=`).
-  - Strip `account_user_email` PII from `account_daily`, `account_monthly`, and `account_yearly` records (array or DRF `{ results: [...] }`) without mutating numeric values.
+  - Strip `account_user_email` PII recursively, from every tool response (including `account_daily`, `account_monthly`, `account_yearly`, and `renda` payloads) without mutating numeric values.
 - When `tipo === 'pnl'` or `tipo === 'renda'`, return the raw upstream payload directly; when `tipo === 'ambos'`, return `{ tipo, granularidade, meses, pnl, renda }`.
 
 ### 3.9 `calcular_hedge_beta`

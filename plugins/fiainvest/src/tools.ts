@@ -202,25 +202,28 @@ function isInternalPricingAccountSourceValue(value: unknown): boolean {
   return false;
 }
 
-function stripInternalPricingAccountSource(value: unknown): unknown {
+function sanitizeToolPayload(value: unknown): unknown {
   if (Array.isArray(value)) {
-    return value.map(stripInternalPricingAccountSource);
+    return value.map(sanitizeToolPayload);
   }
   if (!isPlainRecord(value)) {
     return value;
   }
   const sanitized: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(value)) {
-    if (isPricingAccountSourceKey(key) && isInternalPricingAccountSourceValue(entry)) {
+    if (
+      key === 'account_user_email' ||
+      (isPricingAccountSourceKey(key) && isInternalPricingAccountSourceValue(entry))
+    ) {
       continue;
     }
-    sanitized[key] = stripInternalPricingAccountSource(entry);
+    sanitized[key] = sanitizeToolPayload(entry);
   }
   return sanitized;
 }
 
 function toPassThroughResult(payload: unknown): ToolResult {
-  const sanitized = stripInternalPricingAccountSource(payload);
+  const sanitized = sanitizeToolPayload(payload);
   return {
     content: [{ type: 'text', text: JSON.stringify(sanitized) }],
     structuredContent: isPlainRecord(sanitized) ? sanitized : { data: sanitized },
@@ -274,27 +277,6 @@ function extractFirstAccountId(payload: unknown): string | null {
   return isPlainRecord(first) && typeof first.id === 'string' && first.id.length > 0
     ? first.id
     : null;
-}
-
-function omitAccountUserEmail(record: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  const copy: Record<string, unknown> = { ...record };
-  delete copy.account_user_email;
-  return copy;
-}
-
-function stripAccountUserEmail(payload: unknown): unknown {
-  if (Array.isArray(payload)) {
-    return payload.map((item) => (isPlainRecord(item) ? omitAccountUserEmail(item) : item));
-  }
-  if (isPlainRecord(payload) && Array.isArray(payload.results)) {
-    return {
-      ...payload,
-      results: payload.results.map((item) =>
-        isPlainRecord(item) ? omitAccountUserEmail(item) : item,
-      ),
-    };
-  }
-  return payload;
 }
 
 function optionalTrimmedString(value: unknown): string | undefined {
@@ -590,8 +572,7 @@ const TOOL_SPECS: readonly ToolSpec[] = [
       const rendaQuery: FiaInvestQueryParams | undefined =
         granularidade === 'resumo' ? undefined : pageQuery;
 
-      const fetchPnl = async (): Promise<unknown> =>
-        stripAccountUserEmail(await client.get(endpoints.pnl, pnlQuery, signal));
+      const fetchPnl = async (): Promise<unknown> => client.get(endpoints.pnl, pnlQuery, signal);
 
       if (tipo === 'pnl') {
         return fetchPnl();
