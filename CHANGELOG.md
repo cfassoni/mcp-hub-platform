@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/cfassoni/mcp-hub-platform/compare/v0.2.0...v0.2.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **build:** use wildcard for internal workspace dependencies ([7da9186](https://github.com/cfassoni/mcp-hub-platform/commit/7da91865f3bd6bd110e7d2a971c208cc6a63e10d))
+* **build:** use wildcard for internal workspace dependencies ([e5d10ed](https://github.com/cfassoni/mcp-hub-platform/commit/e5d10ed0f60b5847fb8b2b5d22e51356619c256a))
+
 ## [0.2.0](https://github.com/cfassoni/mcp-hub-platform/compare/v0.1.0...v0.2.0) (2026-12-16)
 
 
