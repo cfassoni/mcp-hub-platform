@@ -1,0 +1,92 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const rootDir = process.cwd();
+const releaseWorkflowPath = resolve(rootDir, '.github/workflows/release.yml');
+const releaseConfigPath = resolve(rootDir, 'release-please-config.json');
+const releaseManifestPath = resolve(rootDir, '.release-please-manifest.json');
+
+interface ExtraFileEntry {
+  readonly type: string;
+  readonly path: string;
+  readonly jsonpath: string;
+}
+
+interface ReleasePleaseConfig {
+  readonly 'release-type'?: string;
+  readonly packages?: Record<
+    string,
+    {
+      readonly 'package-name'?: string;
+      readonly 'include-component-in-tag'?: boolean;
+      readonly 'extra-files'?: readonly ExtraFileEntry[];
+    }
+  >;
+}
+
+describe('Release & Docker automation contracts', () => {
+  it('defines release-please-config.json syncing root and all workspace package versions', () => {
+    expect(existsSync(releaseConfigPath)).toBe(true);
+    expect(existsSync(releaseManifestPath)).toBe(true);
+
+    const config = JSON.parse(readFileSync(releaseConfigPath, 'utf8')) as ReleasePleaseConfig;
+    const manifest = JSON.parse(readFileSync(releaseManifestPath, 'utf8')) as Record<
+      string,
+      string
+    >;
+    const rootPkg = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')) as {
+      version: string;
+      workspaces: string[];
+    };
+
+    expect(manifest['.']).toBe(rootPkg.version);
+    expect(config['release-type']).toBe('node');
+    const rootEntry = config.packages?.['.'];
+    expect(rootEntry).toBeDefined();
+    expect(rootEntry?.['package-name']).toBe('mcp-hub-platform');
+    expect(rootEntry?.['include-component-in-tag']).toBe(false);
+
+    const extraPaths = new Set((rootEntry?.['extra-files'] ?? []).map((entry) => entry.path));
+    const expectedWorkspacePackages = [
+      'apps/hub-web/package.json',
+      'apps/mcp-gateway/package.json',
+      'packages/mcp-core/package.json',
+      'packages/storage-sqlite/package.json',
+      'plugins/fiainvest/package.json',
+    ];
+
+    for (const pkgPath of expectedWorkspacePackages) {
+      expect(extraPaths.has(pkgPath)).toBe(true);
+      const wsPkg = JSON.parse(readFileSync(resolve(rootDir, pkgPath), 'utf8')) as {
+        version: string;
+      };
+      expect(wsPkg.version).toBe(rootPkg.version);
+    }
+
+    expect(extraPaths.has('package-lock.json')).toBe(true);
+  });
+
+  it('defines .github/workflows/release.yml with release-please and multi-arch GHCR Docker build', () => {
+    expect(existsSync(releaseWorkflowPath)).toBe(true);
+    const content = readFileSync(releaseWorkflowPath, 'utf8');
+
+    expect(content).toContain('push:');
+    expect(content).toContain('branches: [main]');
+    expect(content).toContain('workflow_dispatch:');
+
+    expect(content).toContain('googleapis/release-please-action@v4');
+    expect(content).toContain('contents: write');
+    expect(content).toContain('pull-requests: write');
+
+    expect(content).toContain('packages: write');
+    expect(content).toContain('ghcr.io');
+    expect(content).toContain('docker/setup-qemu-action@v3');
+    expect(content).toContain('docker/setup-buildx-action@v3');
+    expect(content).toContain('docker/login-action@v3');
+    expect(content).toContain('docker/metadata-action@v5');
+    expect(content).toContain('docker/build-push-action@v6');
+    expect(content).toContain('platforms: linux/amd64,linux/arm64');
+    expect(content).toContain('file: Containerfile');
+  });
+});

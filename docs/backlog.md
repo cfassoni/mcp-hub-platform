@@ -301,6 +301,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | **TSK-06.3** | End-to-End Multi-Client Homologation | Complex | done | TSK-04.5, TSK-05.3 | Standalone spec `docs/architecture/multi-client-homologation.md`, prior live OAuth verification for Claude/ChatGPT/Gemini (Web & Desktop; Cursor and other harnesses excluded per PO decision), and unified Triad E2E acceptance suite `apps/mcp-gateway/test/multi-client-homologation-e2e.test.ts` with 100% V8 statement coverage. |
 | **TSK-06.4** (#9) | Support SEP-2640 MCP Skills Extension | Complex | done | TSK-03.2, TSK-04.5 | Standalone spec `docs/architecture/sep-2640-mcp-skills-extension.md`; `@mcphub/core` skill contracts, SHA-256 manifest helpers & optional `IMcpPlugin.registerSkills?`; `@mcphub/gateway` Streamable HTTP `initialize` extension advertisement, `skills/list`, `skills/get`, and `skill://` `resources/read` dispatch; and `@mcphub/plugin-fiainvest` 3 `pt-BR` Agent Skills; 100% V8 coverage. |
 | **TSK-06.5** (#114) | Structured `tool_call` Logging & FIA Invest Upstream Telemetry Wiring | Standard | done | TSK-03.2, TSK-08.2 | Emit sanitized structured JSON `tool_call` log events in `apps/mcp-gateway/src/mcp/streamable-http.ts` (`slug`, `tool`, `duration_ms`, `isError`, optional `upstream_status`/`upstream_path`) and wire FIA Invest `onTelemetry` to the gateway structured logger in `apps/mcp-gateway/src/node-server.ts`; 100% coverage. |
+| **TSK-06.6** (#131) | Release, Version Bump & Multi-Arch Docker Image Automation | Standard | done | TSK-01.6, TSK-06.2 | Configure `release-please` (`release-please-config.json`, `.release-please-manifest.json`) for lockstep SemVer bumps across root + all 5 workspaces and add `.github/workflows/release.yml` publishing multi-arch (`linux/amd64`, `linux/arm64`) OCI images from `Containerfile` to `ghcr.io/cfassoni/mcp-hub-platform`, verified by `test/release-workflow.test.ts`. |
 
 ### Micro-Spec: `TSK-06.0` (#60) — Gateway Runtime & Containerfile Plugin Wiring
 
@@ -356,6 +357,19 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
    - Zero Secret Leakage: never log tool arguments, result payloads, error bodies/messages, tokens, session IDs, user IDs, account IDs, query params, or PII; `upstream_path` and `endpoint_path` strip origin/query/fragment; `streamable-http.ts` remains pure Web Standards with zero `/* v8 ignore */`.
 4. **Verification Criteria:**
    - Red tests in `apps/mcp-gateway/test/tool-call-logging.test.ts` fail pre-implementation; post-implementation `npm run build`, `npm run gate` (100% V8 statement coverage), and `npm audit --audit-level=high` exit `0`.
+
+### Micro-Spec: `TSK-06.6` (#131) — Release, Version Bump & Multi-Arch Docker Image Automation
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* Add `release-please-config.json`, `.release-please-manifest.json`, `.github/workflows/release.yml`, and contract tests in `test/release-workflow.test.ts`.
+   - *Non-Scope:* Publishing packages to npm (`"private": true`), altering `Containerfile` runtime logic, or automatic deployment to VPS/Cloudflare.
+2. **Input/Output Contract:**
+   - `release-please-config.json` + `.release-please-manifest.json` track root `"."` (`0.1.0`, `release-type: "node"`) and sync `$.version` across all 5 workspace `package.json` files and `package-lock.json` via `extra-files` on Conventional Commits.
+   - `.github/workflows/release.yml` runs on `push` to `main` (plus `workflow_dispatch` with optional `publish_docker` input): job `release-please` opens/updates the Release PR or creates the GitHub Release/tag on merge; job `docker` builds and pushes multi-arch (`linux/amd64,linux/arm64`) OCI images from `Containerfile` to `ghcr.io/cfassoni/mcp-hub-platform` with SemVer/latest/sha tags and OCI labels.
+3. **Invariants & Failure Modes:**
+   - Least-privilege permissions (`contents: write`, `pull-requests: write` for `release-please`; `contents: read`, `packages: write`, `attestations: write`, `id-token: write` for `docker`); zero direct push to `main` (PR-only bumps); zero hardcoded secrets (`GITHUB_TOKEN` by default, optional `RELEASE_PLEASE_TOKEN` fallback).
+4. **Verification Criteria:**
+   - Pre-implementation `test/release-workflow.test.ts` fails reproducibly while release files are absent; post-implementation `npm run build`, `npm run gate`, and `npm audit --audit-level=high` exit `0`.
 
 ---
 
