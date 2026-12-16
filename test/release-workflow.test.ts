@@ -60,8 +60,15 @@ describe('Release & Docker automation contracts', () => {
       expect(extraPaths.has(pkgPath)).toBe(true);
       const wsPkg = JSON.parse(readFileSync(resolve(rootDir, pkgPath), 'utf8')) as {
         version: string;
+        dependencies?: Record<string, string>;
       };
       expect(wsPkg.version).toBe(rootPkg.version);
+
+      for (const [depName, depVersion] of Object.entries(wsPkg.dependencies ?? {})) {
+        if (depName.startsWith('@mcphub/')) {
+          expect(depVersion).toBe('*');
+        }
+      }
     }
 
     expect(extraPaths.has('package-lock.json')).toBe(true);

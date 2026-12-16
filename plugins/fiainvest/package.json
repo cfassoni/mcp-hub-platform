@@ -11,7 +11,7 @@
     }
   },
   "dependencies": {
-    "@mcphub/core": "0.1.0"
+    "@mcphub/core": "*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
