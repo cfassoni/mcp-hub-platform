@@ -1,0 +1,33 @@
+name: 'Lint PR Title'
+
+# Validates PR titles against Conventional Commits (see AGENTS.md).
+# Implemented in plain shell, with no third-party actions, so it does not
+# depend on the repository's allowed-actions list (issue #183).
+on:
+  pull_request:
+    types:
+      - opened
+      - edited
+      - synchronize
+      - reopened
+
+permissions: {}
+
+jobs:
+  main:
+    name: Validate PR Title
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Semantic Pull Request Check
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          types='feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert'
+          pattern="^(${types})(\([a-z0-9._/-]+\))?!?: [^[:space:]].*$"
+          if printf '%s' "$PR_TITLE" | grep -Eq "$pattern"; then
+            echo "PR title is valid: $PR_TITLE"
+          else
+            echo "::error title=Invalid PR title::'$PR_TITLE' must follow Conventional Commits: <type>(<optional scope>)!: <subject>, where type is one of ${types//|/, }."
+            exit 1
+          fi

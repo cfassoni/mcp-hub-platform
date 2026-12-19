@@ -2,13 +2,13 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, preview]
   push:
-    branches: [main]
+    branches: [main, preview]
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -20,10 +20,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js 26
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
           cache: 'npm'
@@ -39,3 +39,40 @@ jobs:
 
       - name: Run dependency audit (SCA)
         run: npm audit --audit-level=high
+
+  container:
+    name: Container Build & Smoke Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build image (amd64, no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Containerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: mcphub-ci:${{ github.sha }}
+          cache-from: type=gha,scope=ci-linux-amd64
+          cache-to: type=gha,mode=max,scope=ci-linux-amd64
+
+      - name: Smoke test container
+        run: |
+          docker run -d --name mcphub -p 8787:8787 \
+            -e APP_BASE_URL=https://ci.invalid \
+            -e ENCRYPTION_MASTER_KEY="$(openssl rand -hex 32)" \
+            mcphub-ci:${{ github.sha }}
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8787/health; then
+              echo; echo "Container is healthy"; docker logs mcphub; exit 0
+            fi
+            sleep 2
+          done
+          echo "Container did not become healthy"; docker logs mcphub; exit 1

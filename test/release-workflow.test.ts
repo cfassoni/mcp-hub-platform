@@ -82,18 +82,28 @@ describe('Release & Docker automation contracts', () => {
     expect(content).toContain('branches: [main]');
     expect(content).toContain('workflow_dispatch:');
 
-    expect(content).toContain('googleapis/release-please-action@v4');
+    expect(content).toMatch(/googleapis\/release-please-action@[0-9a-f]{40} # v\d/);
     expect(content).toContain('contents: write');
     expect(content).toContain('pull-requests: write');
 
     expect(content).toContain('packages: write');
     expect(content).toContain('ghcr.io');
-    expect(content).toContain('docker/setup-qemu-action@v3');
-    expect(content).toContain('docker/setup-buildx-action@v3');
-    expect(content).toContain('docker/login-action@v3');
-    expect(content).toContain('docker/metadata-action@v5');
-    expect(content).toContain('docker/build-push-action@v6');
+    expect(content).toMatch(/docker\/setup-qemu-action@[0-9a-f]{40} # v\d/);
+    expect(content).toMatch(/docker\/setup-buildx-action@[0-9a-f]{40} # v\d/);
+    expect(content).toMatch(/docker\/login-action@[0-9a-f]{40} # v\d/);
+    expect(content).toMatch(/docker\/metadata-action@[0-9a-f]{40} # v\d/);
+    expect(content).toMatch(/docker\/build-push-action@[0-9a-f]{40} # v\d/);
     expect(content).toContain('platforms: linux/amd64,linux/arm64');
     expect(content).toContain('file: Containerfile');
+  });
+
+  it('pins every action in release.yml to a full commit SHA', () => {
+    const content = readFileSync(releaseWorkflowPath, 'utf8');
+    const uses = [...content.matchAll(/uses:\s*(\S+)/g)].map((match) => match[1]);
+
+    expect(uses.length).toBeGreaterThan(0);
+    for (const ref of uses) {
+      expect(ref).toMatch(/@[0-9a-f]{40}$/);
+    }
   });
 });
