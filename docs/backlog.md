@@ -371,19 +371,6 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 4. **Verification Criteria:**
    - Pre-implementation `test/release-workflow.test.ts` fails reproducibly while release files are absent; post-implementation `npm run build`, `npm run gate`, and `npm audit --audit-level=high` exit `0`.
 
-### Micro-Spec: `TSK-06.7` (#137) — Production Compose from Published GHCR Image & Root README
-
-1. **Scope & Explicit Non-Scope:**
-   - *Scope:* Add `docker-compose.prod.yaml`, root `README.md`, and contract test `test/deploy-compose.test.ts`.
-   - *Non-Scope:* Automatic deployment to the VPS, changes to `Containerfile`, `docker-compose.yaml`, `.github/workflows/release.yml`, or `deploy/mcphub-purge.*`.
-2. **Input/Output Contract:**
-   - `docker-compose.prod.yaml` defines service `mcphub` with `image: ghcr.io/cfassoni/mcp-hub-platform:${MCPHUB_VERSION:?...}` (required variable, matching the `{{version}}` SemVer tag published by `release.yml`), no `build:` key, `pull_policy: missing`, `container_name: mcphub-local` (the name `deploy/mcphub-purge.service` execs into), `env_file: .env`, port `8787:8787`, volume `mcphub-data:/data` declared `external: true`, `restart: unless-stopped`, and the same bounded `json-file` logging as `docker-compose.yaml`.
-   - `README.md` documents: what the hub is, local development (`npm ci`, `npm run build`, `npm run gate`), first-time host setup (`.env` from `.env.example`, master key generation, `docker volume create mcphub-data`), deploy with `MCPHUB_VERSION=<version> docker compose -f docker-compose.prod.yaml up -d`, upgrade and rollback by changing `MCPHUB_VERSION`, GHCR login when the package is private, the purge timer, and the cloudflared example.
-3. **Invariants & Failure Modes:**
-   - Omitting `MCPHUB_VERSION` fails `docker compose` with an explicit error instead of silently pulling `latest`; zero secrets in either file; existing `mcphub-data` volume is reused so switching from the local build keeps data.
-4. **Verification Criteria:**
-   - Pre-implementation `test/deploy-compose.test.ts` fails while the files are absent; post-implementation `npm run gate` and `npm audit --audit-level=high` exit `0`.
-
 ---
 
 ## Epic 07 — FIA Invest QA Remediation & Hardening (Phase 4)
