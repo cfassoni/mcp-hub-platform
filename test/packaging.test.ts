@@ -10,8 +10,8 @@ describe('OCI/Podman packaging, .env.example, and cloudflared config', () => {
     expect(existsSync(containerfilePath)).toBe(true);
 
     const content = readFileSync(containerfilePath, 'utf8');
-    expect(content).toContain('FROM node:26-slim AS builder');
-    expect(content).toContain('FROM node:26-slim AS runtime');
+    expect(content).toMatch(/^FROM node:26-slim@sha256:[0-9a-f]{64} AS builder$/m);
+    expect(content).toMatch(/^FROM node:26-slim@sha256:[0-9a-f]{64} AS runtime$/m);
     expect(content).toContain('USER node');
     expect(content).toContain('/data');
     expect(content).toContain('HEALTHCHECK');
