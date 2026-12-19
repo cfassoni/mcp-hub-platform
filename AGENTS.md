@@ -8,14 +8,14 @@ The file has two parts. **Part A** (between the `common` markers) is kept word f
 
 # Part A — Shared Rules
 
-## A0. Execution Environment (Cloud-First, Agent-Agnostic)
+## A0. Execution Environment (Hybrid Cloud/Local, Agent-Agnostic)
 
-- Agents run in ephemeral cloud environments. Do not assume a fixed local machine, a persistent working copy, or tools installed on the maintainer's desktop.
-- Use the Git and GitHub credentials provided by the execution environment. Never rely on personal SSH keys, global host credentials, or locally installed plugins.
+- Agents run either in **ephemeral cloud sessions** (remote/mobile) or **locally on the maintainer's laptop**. Never assume a cloud session has local desktop tools, and never hardcode machine-specific paths or plugins into the repository.
+- Use the Git and GitHub credentials provided by the current execution environment: in cloud sessions, rely only on the environment's injected credentials (never personal SSH keys or desktop plugins); in local sessions, use the machine's configured `git`/SSH/`gh` and local container runtime as available.
 - Rules in this file describe required outcomes (e.g. "open a PR targeting `preview`"), not specific tools. Use whichever CLI or API your environment supports to achieve them.
 - If your environment mandates a branch name (e.g. `claude/*`), use it; otherwise use `<type>/<slug>` (`feat/`, `fix/`, `docs/`, `chore/`, `ci/`, `test/`, `refactor/`). The Conventional Commits type always appears in the PR title, which is what CI validates.
-- Anything not committed and pushed is lost when the environment is reclaimed. Push work-in-progress branches before ending a session.
-- Always state which verification steps ran and which could not run in your environment (e.g. no Docker daemon).
+- In ephemeral cloud sessions, anything not committed and pushed is lost when the environment is reclaimed—always push work-in-progress branches before ending a session. In local sessions, push WIP branches when handing off work to continue from another device or cloud session.
+- Always state which verification steps ran and which could not run in your environment (e.g. no Docker daemon in cloud sessions).
 - **Language**: everything written to the repository or GitHub (code, comments, docs, commit messages, PR/issue titles and bodies, GitHub comments, release notes) is in English (en_US), except where Part B allows a user-facing locale. Replies to the maintainer in chat follow the maintainer's language (currently Portuguese).
 - **Environment limits**: if your environment refuses a GitHub operation this file asks for (e.g. some cloud sessions cannot create releases or edit branch protection), do not work around it. Tell the maintainer, and give a ready-to-use link or step-by-step instructions instead.
 - **CLI safety**: pass multiline Markdown (PR bodies, issue bodies, comments) through a file (`--body-file`, `--input`), never inline flags. Keep scratch files in the gitignored `scratch/` directory and never stage them.
