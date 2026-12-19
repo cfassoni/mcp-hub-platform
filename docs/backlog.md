@@ -302,6 +302,7 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
 | **TSK-06.4** (#9) | Support SEP-2640 MCP Skills Extension | Complex | done | TSK-03.2, TSK-04.5 | Standalone spec `docs/architecture/sep-2640-mcp-skills-extension.md`; `@mcphub/core` skill contracts, SHA-256 manifest helpers & optional `IMcpPlugin.registerSkills?`; `@mcphub/gateway` Streamable HTTP `initialize` extension advertisement, `skills/list`, `skills/get`, and `skill://` `resources/read` dispatch; and `@mcphub/plugin-fiainvest` 3 `pt-BR` Agent Skills; 100% V8 coverage. |
 | **TSK-06.5** (#114) | Structured `tool_call` Logging & FIA Invest Upstream Telemetry Wiring | Standard | done | TSK-03.2, TSK-08.2 | Emit sanitized structured JSON `tool_call` log events in `apps/mcp-gateway/src/mcp/streamable-http.ts` (`slug`, `tool`, `duration_ms`, `isError`, optional `upstream_status`/`upstream_path`) and wire FIA Invest `onTelemetry` to the gateway structured logger in `apps/mcp-gateway/src/node-server.ts`; 100% coverage. |
 | **TSK-06.6** (#131) | Release, Version Bump & Multi-Arch Docker Image Automation | Standard | done | TSK-01.6, TSK-06.2 | Configure `release-please` (`release-please-config.json`, `.release-please-manifest.json`) for lockstep SemVer bumps across root + all 5 workspaces and add `.github/workflows/release.yml` publishing multi-arch (`linux/amd64`, `linux/arm64`) OCI images from `Containerfile` to `ghcr.io/cfassoni/mcp-hub-platform`, verified by `test/release-workflow.test.ts`. |
+| **TSK-06.7** (#137) | Production Compose from Published GHCR Image & Root README | Standard | done | TSK-06.6 | Add `docker-compose.prod.yaml` running `ghcr.io/cfassoni/mcp-hub-platform:${MCPHUB_VERSION}` (required, no local build) with the same `.env`, `mcphub-data` volume, port, and container name as `docker-compose.yaml`, plus a root `README.md` covering setup, deploy, upgrade, rollback, and purge timer; contract test `test/deploy-compose.test.ts`. |
 
 ### Micro-Spec: `TSK-06.0` (#60) — Gateway Runtime & Containerfile Plugin Wiring
 
@@ -370,6 +371,19 @@ Canonical operational task queue in `en-US`, distilled from the preliminary desi
    - Least-privilege permissions (`contents: write`, `pull-requests: write` for `release-please`; `contents: read`, `packages: write`, `attestations: write`, `id-token: write` for `docker`); zero direct push to `main` (PR-only bumps); zero hardcoded secrets (`GITHUB_TOKEN` by default, optional `RELEASE_PLEASE_TOKEN` fallback).
 4. **Verification Criteria:**
    - Pre-implementation `test/release-workflow.test.ts` fails reproducibly while release files are absent; post-implementation `npm run build`, `npm run gate`, and `npm audit --audit-level=high` exit `0`.
+
+### Micro-Spec: `TSK-06.7` (#137) — Production Compose from Published GHCR Image & Root README
+
+1. **Scope & Explicit Non-Scope:**
+   - *Scope:* Add `docker-compose.prod.yaml`, root `README.md`, and contract test `test/deploy-compose.test.ts`.
+   - *Non-Scope:* Automatic deployment to the VPS, changes to `Containerfile`, `docker-compose.yaml`, `.github/workflows/release.yml`, or `deploy/mcphub-purge.*`.
+2. **Input/Output Contract:**
+   - `docker-compose.prod.yaml` defines service `mcphub` with `image: ghcr.io/cfassoni/mcp-hub-platform:${MCPHUB_VERSION:?...}` (required variable, matching the `{{version}}` SemVer tag published by `release.yml`), no `build:` key, `pull_policy: missing`, `container_name: mcphub-local` (the name `deploy/mcphub-purge.service` execs into), `env_file: .env`, port `8787:8787`, volume `mcphub-data:/data` declared `external: true`, `restart: unless-stopped`, and the same bounded `json-file` logging as `docker-compose.yaml`.
+   - `README.md` documents: what the hub is, local development (`npm ci`, `npm run build`, `npm run gate`), first-time host setup (`.env` from `.env.example`, master key generation, `docker volume create mcphub-data`), deploy with `MCPHUB_VERSION=<version> docker compose -f docker-compose.prod.yaml up -d`, upgrade and rollback by changing `MCPHUB_VERSION`, GHCR login when the package is private, the purge timer, and the cloudflared example.
+3. **Invariants & Failure Modes:**
+   - Omitting `MCPHUB_VERSION` fails `docker compose` with an explicit error instead of silently pulling `latest`; zero secrets in either file; existing `mcphub-data` volume is reused so switching from the local build keeps data.
+4. **Verification Criteria:**
+   - Pre-implementation `test/deploy-compose.test.ts` fails while the files are absent; post-implementation `npm run gate` and `npm audit --audit-level=high` exit `0`.
 
 ---
 
