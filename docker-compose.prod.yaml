@@ -1,0 +1,24 @@
+# Production: runs the multi-arch image published by .github/workflows/release.yml.
+# Usage: MCPHUB_VERSION=<release version> docker compose -f docker-compose.prod.yaml up -d
+services:
+  mcphub:
+    image: ghcr.io/cfassoni/mcp-hub-platform:${MCPHUB_VERSION:?set MCPHUB_VERSION to a published release version, e.g. 0.2.1}
+    pull_policy: missing
+    # Same name as docker-compose.yaml: deploy/mcphub-purge.service execs into it.
+    container_name: mcphub-local
+    env_file:
+      - .env
+    ports:
+      - '8787:8787'
+    volumes:
+      - mcphub-data:/data
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+volumes:
+  mcphub-data:
+    external: true
