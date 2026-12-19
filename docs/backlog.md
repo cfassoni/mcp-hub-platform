@@ -2,8 +2,7 @@
 
 Canonical operational task queue in `en-US`, distilled from the preliminary design docs in the Obsidian Vault (`02-PROJECTS/mcp-hub-platform/`).
 
-- **Standard tier tasks:** Author an inline micro-spec (<50 lines) under the task entry before Step 2 (QA red-test).
-- **Complex tier tasks:** Author a standalone spec under `docs/architecture/` before Step 2.
+- **Specs:** Write a short spec under `docs/architecture/` only when a task changes a public contract or touches auth, crypto, SSRF or tenant-isolation boundaries (`AGENTS.md` B3). The `Tier` column in older entries is historical.
 - **Status Legend:** `todo` | `in-progress` | `blocked` | `deferred` | `done`
 
 ---
