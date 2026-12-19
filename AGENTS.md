@@ -132,6 +132,8 @@ One flow for every change, from typo to new feature:
 
 **Written specs** are required only when a change introduces or alters a public contract (MCP tool schemas, HTTP endpoints, storage schema), or touches auth, crypto, SSRF or tenant-isolation boundaries. Write a short spec in `docs/architecture/<slug>.md` (scope and non-scope, input/output contract, invariants and failure modes, verification criteria) and include it in the same PR; the maintainer reviews it there. Add an ADR for decisions that are hard to reverse.
 
+There is no hand-written audit log: history lives in Conventional Commit PR titles, the release-please `CHANGELOG.md`, and ADRs. Do not recreate `docs/log.md`.
+
 ## B4. Verification Suite and Coverage
 
 - Required before any PR: `npm ci`, `npm run build`, and `npm run gate` (lint, format check, typecheck, tests with coverage). Also build the container (`docker build -f Containerfile .` or `podman build`) when a container runtime is available, and say so when it is not.
