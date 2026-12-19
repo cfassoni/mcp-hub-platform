@@ -6,6 +6,8 @@ const rootDir = process.cwd();
 const releaseWorkflowPath = resolve(rootDir, '.github/workflows/release.yml');
 const releaseConfigPath = resolve(rootDir, 'release-please-config.json');
 const releaseManifestPath = resolve(rootDir, '.release-please-manifest.json');
+const previewConfigPath = resolve(rootDir, 'release-please-config.preview.json');
+const previewManifestPath = resolve(rootDir, '.release-please-manifest.preview.json');
 
 interface ExtraFileEntry {
   readonly type: string;
@@ -40,7 +42,13 @@ describe('Release & Docker automation contracts', () => {
       workspaces: string[];
     };
 
-    expect(manifest['.']).toBe(rootPkg.version);
+    const previewManifest = JSON.parse(readFileSync(previewManifestPath, 'utf8')) as Record<
+      string,
+      string
+    >;
+    // Between an rc release on preview and the next final release, package
+    // versions follow the preview manifest instead of the main one.
+    expect([manifest['.'], previewManifest['.']]).toContain(rootPkg.version);
     expect(config['release-type']).toBe('node');
     const rootEntry = config.packages?.['.'];
     expect(rootEntry).toBeDefined();
@@ -79,7 +87,7 @@ describe('Release & Docker automation contracts', () => {
     const content = readFileSync(releaseWorkflowPath, 'utf8');
 
     expect(content).toContain('push:');
-    expect(content).toContain('branches: [main]');
+    expect(content).toContain('branches: [main, preview]');
     expect(content).toContain('workflow_dispatch:');
 
     expect(content).toMatch(/googleapis\/release-please-action@[0-9a-f]{40} # v\d/);
@@ -95,6 +103,37 @@ describe('Release & Docker automation contracts', () => {
     expect(content).toMatch(/docker\/build-push-action@[0-9a-f]{40} # v\d/);
     expect(content).toContain('platforms: linux/amd64,linux/arm64');
     expect(content).toContain('file: Containerfile');
+  });
+
+  it('cuts rc.N pre-releases from preview with the same version files as main', () => {
+    expect(existsSync(previewConfigPath)).toBe(true);
+    expect(existsSync(previewManifestPath)).toBe(true);
+
+    const main = JSON.parse(readFileSync(releaseConfigPath, 'utf8')) as ReleasePleaseConfig;
+    const preview = JSON.parse(readFileSync(previewConfigPath, 'utf8')) as ReleasePleaseConfig & {
+      readonly versioning?: string;
+      readonly prerelease?: boolean;
+      readonly 'prerelease-type'?: string;
+    };
+
+    expect(preview.versioning).toBe('prerelease');
+    expect(preview.prerelease).toBe(true);
+    expect(preview['prerelease-type']).toBe('rc.1');
+    expect(preview.packages?.['.']?.['extra-files']).toEqual(main.packages?.['.']?.['extra-files']);
+  });
+
+  it('selects config per branch and never moves latest from preview', () => {
+    const content = readFileSync(releaseWorkflowPath, 'utf8');
+
+    expect(content).toContain('target-branch: ${{ github.ref_name }}');
+    expect(content).toContain("'release-please-config.preview.json'");
+    expect(content).toContain("'.release-please-manifest.preview.json'");
+    expect(content).toContain(
+      "type=raw,value=latest,enable=${{ needs.release-please.outputs.release_created == 'true' && github.ref_name == 'main' }}",
+    );
+    expect(content).toContain(
+      "type=raw,value=preview,enable=${{ needs.release-please.outputs.release_created == 'true' && github.ref_name == 'preview' }}",
+    );
   });
 
   it('pins every action in release.yml to a full commit SHA', () => {
