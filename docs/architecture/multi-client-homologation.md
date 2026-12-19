@@ -28,7 +28,7 @@
 
 ## 2. Pre-Verified Baseline
 
-The following fixes and hardening epics are already merged on `main` and verified by `npm run gate` (see [log.md](../log.md) entries 35–47):
+The following fixes and hardening epics are already merged on `main` and verified by `npm run gate` (see the merged PRs and `CHANGELOG.md`):
 
 1. **Live OAuth / CIMD / DCR / CSP / RFC 8252 Remediations (Entries 35–42):**
    - `#68` (`plugins/fiainvest/src/plugin.ts`): `extractStoredTokens` accepts `refresh: ""` when a valid `access` JWT is present.

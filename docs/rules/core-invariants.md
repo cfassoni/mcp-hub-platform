@@ -1,6 +1,6 @@
 # Core Engineering & Security Invariants
 
-Canonical non-negotiable constraints for `mcp-hub-platform`. Architect, QA, Coder, Reviewer, and Security roles MUST validate all specs, implementations, and PRs against these invariants.
+Canonical non-negotiable constraints for `mcp-hub-platform`. Every spec, implementation, and PR MUST comply with these invariants.
 
 ## 1. Protocol & Transport Fidelity
 
@@ -27,7 +27,7 @@ Canonical non-negotiable constraints for `mcp-hub-platform`. Architect, QA, Code
 
 ## 4. Secrets, Logging & Memory Hygiene
 
-- **Zero Secret Leakage:** Never commit, log, return in MCP tool/error responses, or write to `ai-memory` any passwords, upstream credentials, JWTs, Bearer tokens, `ENCRYPTION_MASTER_KEY`, GitHub App private keys, or customer PII.
+- **Zero Secret Leakage:** Never commit, log, return in MCP tool/error responses, or write to any agent memory store any passwords, upstream credentials, JWTs, Bearer tokens, `ENCRYPTION_MASTER_KEY`, GitHub App private keys, or customer PII.
 - **Sanitized Error Boundary:** Wrap upstream failures in `UpstreamClientError` with credentials, auth headers, and sensitive tokens scrubbed before returning to clients or logs.
 
 ## 5. Upstream Contract Inviolability & Resilience
