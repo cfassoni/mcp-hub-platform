@@ -29,7 +29,7 @@ Every commit, Pull Request, issue, and GitHub comment created by an agent must i
   - `Agent-Model`: the exact model ID in use, as reported by your environment (e.g. `claude-opus-5-5`). If the environment does not expose an ID, use the model name shown in the agent's settings, lowercase with hyphens; never guess a version.
   - `Agent-Session`: session URL or ID, when the environment exposes one; omit otherwise.
 - **Registry**: `claude` (Claude Code), `agy` (Google Antigravity). New agents (e.g. `codex`, `hermes`, `openbot`) are added here by the maintainer before they start contributing. An agent without a registered ID must ask the maintainer instead of inventing one.
-- **Commits**: append the fields as Git trailers after a blank line at the end of the message, keeping any `Co-Authored-By` trailer your environment adds:
+- **Commits**: commit with the agent's own Git author/committer identity (e.g. `google-antigravity <noreply@antigravity.google>` for `agy`, `Claude <noreply@anthropic.com>` for `claude`), never the maintainer's personal Git author, and append the fields as Git trailers after a blank line at the end of the message, including a `Co-Authored-By` trailer so agent attribution survives GitHub squash merges:
 
   ```text
   feat(fiainvest): add option chain tool
