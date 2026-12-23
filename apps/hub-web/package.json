@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@mcphub/core": "*",
-    "hono": "^4.13.21"
+    "hono": "^4.13.28"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
